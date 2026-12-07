@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Tổng quan hàng đợi theo bác sĩ cho quầy tiếp đón ClinicQueue.">
+    <title>ClinicQueue · Tổng quan hàng đợi</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232453a6'/%3E%3Cpath d='M16 8v16M8 16h16' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/tong-quan.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Đến nội dung chính</a>
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand" href="/" aria-label="ClinicQueue, trang chủ">
+                <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+                ClinicQueue
+            </a>
+            <nav aria-label="Điều hướng chính">
+                <a href="/#dat-lich">Đặt lịch</a>
+                <a href="/#tra-cuu">Tra cứu</a>
+                <a href="/tong-quan.html" aria-current="page">Tổng quan</a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main" class="container dashboard" tabindex="-1">
+        <div class="section-heading">
+            <div>
+                <h1 class="page-title">Tổng quan hàng đợi</h1>
+                <p class="section-description">Màn hình cho quầy tiếp đón: mỗi bác sĩ còn bao nhiêu chỗ, bao nhiêu lịch đang chờ cấp số và đã có số.</p>
+            </div>
+            <button id="refresh" type="button" class="secondary">Làm mới</button>
+        </div>
+
+        <div class="table-wrap">
+            <table id="queue-table">
+                <caption class="visually-hidden">Hàng đợi theo bác sĩ</caption>
+                <thead>
+                    <tr>
+                        <th scope="col">Bác sĩ</th>
+                        <th scope="col">Chuyên khoa</th>
+                        <th scope="col" class="num">Khung giờ còn chỗ</th>
+                        <th scope="col" class="num">Chỗ còn</th>
+                        <th scope="col" class="num">Chờ cấp số</th>
+                        <th scope="col" class="num">Đã có số</th>
+                        <th scope="col" class="num">Số cấp gần nhất</th>
+                    </tr>
+                </thead>
+                <tbody id="queue-rows">
+                    <tr><td colspan="7">Đang tải…</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="dashboard-meta">
+            <p id="dashboard-notice" class="notice" role="status">Đang kết nối dịch vụ…</p>
+            <label class="inline-check"><input id="auto-refresh" type="checkbox" checked> Tự làm mới mỗi 10 giây</label>
+        </div>
+        <details class="query-details">
+            <summary>Truy vấn GraphQL của bảng này</summary>
+            <pre id="dashboard-query"></pre>
+        </details>
+
+        <section class="playground" aria-labelledby="playground-title">
+            <h2 id="playground-title">Thử truy vấn GraphQL</h2>
+            <p class="section-description">Cùng một địa chỉ <code>POST /graphql</code>, máy khách tự chọn trường cần lấy. Thử thêm, bớt trường hoặc gõ một trường không có để xem lỗi.</p>
+            <div class="preset-row" role="group" aria-label="Truy vấn mẫu">
+                <button type="button" class="secondary" data-preset="compact">Gọn: id, name</button>
+                <button type="button" class="secondary" data-preset="full">Đầy đủ: 8 trường</button>
+                <button type="button" class="secondary" data-preset="invalid">Lỗi: trường price</button>
+            </div>
+            <label for="query-input">Truy vấn</label>
+            <textarea id="query-input" rows="8" spellcheck="false"></textarea>
+            <button id="run-query" type="button">Gửi truy vấn</button>
+            <p class="field-note">Các trường hỗ trợ: id, name, specialty, openSlotCount, remainingSeats, pendingCount, queuedCount, lastQueueNumber.</p>
+            <p id="playground-status" class="notice" role="status"></p>
+            <pre id="playground-output" class="json-output" hidden></pre>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <p><strong>ClinicQueue</strong> <span>· Bản thực hành</span></p>
+            <p>Dữ liệu được đặt lại khi dịch vụ khởi động lại.</p>
+        </div>
+    </footer>
+</body>
+</html>

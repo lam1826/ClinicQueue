@@ -2,9 +2,11 @@
 
 Hệ thống đặt lịch khám và quản lý hàng đợi cho học phần Phát triển ứng dụng phân tán.
 
-**Trạng thái:** làm cá nhân, 9 tuần; **chương N = tuần N**. Đã chọn Web + PostgreSQL. Tuần 2 hoàn thiện REST/RAM và Web tách riêng. **Tuần 3 (SignalR) đã xong:** API có hub `/hubs/appointments`, đặt lịch trả `PendingNumber` rồi tác vụ nền cấp số mô phỏng và đẩy `AppointmentStatusChanged` tới đúng nhóm của lịch hẹn; Web tự hiện số, tự kết nối lại và đọc lại bằng REST. Cấp số thật (gRPC/RabbitMQ) và PostgreSQL ở các tuần sau.
+**Trạng thái:** làm cá nhân, 9 tuần; **chương N = tuần N**. Đã chọn Web + PostgreSQL. Tuần 2 hoàn thiện REST/RAM và Web tách riêng. **Tuần 3 (SignalR) đã xong:** API có hub `/hubs/appointments`, đặt lịch trả `PendingNumber` rồi tác vụ nền cấp số mô phỏng và đẩy `AppointmentStatusChanged` tới đúng nhóm của lịch hẹn; Web tự hiện số, tự kết nối lại và đọc lại bằng REST. **Tuần 4 (GraphQL) đã xong:** API có `POST /graphql` cho trang **Tổng quan hàng đợi** (`/tong-quan.html`), máy khách tự chọn trong 8 trường; có bản nháp thiết kế PostgreSQL. Cấp số thật (gRPC/RabbitMQ) và PostgreSQL ở các tuần sau.
 
+- [Tuần 4 — GraphQL: màn hình tổng quan hàng đợi](docs/weekly/week-04.md)
 - [Tuần 3 — SignalR: đẩy số thứ tự về trình duyệt](docs/weekly/week-03.md)
+- [Thiết kế dữ liệu và trạng thái lịch hẹn (bản nháp)](docs/sdlc/course-project/data-model.md)
 - [Hướng dẫn tuần 2 — REST và vận dụng vào ClinicQueue](docs/weekly/week-02.md)
 - [Kế hoạch tuần 2–9 theo từng chương](docs/sdlc/course-project/plan.md)
 - [Báo cáo đọc đầy đủ và các điều chỉnh](docs/sdlc/course-project/reading-review.md)
@@ -40,6 +42,15 @@ Trên trang chủ, chọn **Đặt lịch khám**, đặt một khung giờ và 
 - [Triển khai](docs/sdlc/course-project/implementation.md)
 - [Báo cáo kiểm chứng và lệnh chạy test](docs/sdlc/course-project/test-report.md)
 
+
+Trang **Tổng quan** (http://localhost:5200/tong-quan.html) cho quầy tiếp đón: bảng hàng đợi theo bác sĩ lấy bằng một truy vấn GraphQL, tự làm mới mỗi 10 giây, kèm khu thử truy vấn với các trường khác nhau.
+
+## Bộ hoàn tất tuần 4
+
+- [Tổng kết, đối chiếu GT04, chạy và quan sát](docs/weekly/week-04.md)
+- [Minh chứng: 14 ca GraphQL, 4 ca trình duyệt, hồi quy tuần 2–3](docs/weekly/evidence/week-04/README.md)
+- [Request mẫu GraphQL](docs/weekly/week-04.http)
+- [Giải thích từng phần và ôn tập GT04](Giai_thich/On_tap_Tuan4.md) (chỉ có trên máy)
 
 ## Bộ hoàn tất tuần 3
 

@@ -65,10 +65,14 @@ var slots = new List<SlotDto>
 var appointments = new List<AppointmentDto>();
 var bookingLock = new object();
 
+// Tuần 4: bộ thực thi GraphQL dùng chung dữ liệu và khóa với các endpoint REST.
+var graphqlExecutor = new SimpleGraphqlExecutor(doctors, slots, appointments, bookingLock);
+
 app.MapGet("/", () => Results.Ok(new
 {
     service = "ClinicQueue.AppointmentApi",
-    status = "running"
+    status = "running",
+    graphqlEndpoint = "/graphql"
 }));
 
 // keyword là query tùy chọn; thiếu/rỗng vẫn trả toàn bộ danh sách.
@@ -203,6 +207,17 @@ app.MapGet("/appointments/{id:guid}", (Guid id) =>
                 "Khong tim thay lich hen."))
             : Results.Ok(appointment);
     }
+});
+
+// GT04 §4.3.1: một điểm cuối GraphQL duy nhất cho màn hình tổng quan hàng đợi.
+// REST vẫn dùng cho đặt lịch và tra cứu; GraphQL chỉ đọc, chưa có mutation.
+// Truy vấn sai trả 400 kèm errors (lựa chọn của ví dụ học tập, TH04 bước 9).
+app.MapPost("/graphql", (GraphqlRequest request) =>
+{
+    var response = graphqlExecutor.Execute(request.Query);
+    return response.HasErrors
+        ? Results.BadRequest(response)
+        : Results.Ok(response);
 });
 
 // GT03 §3.2.1 bước 2: ánh xạ hub vào một tuyến. Đặt sau UseCors để hub dùng chính sách WebClient.
