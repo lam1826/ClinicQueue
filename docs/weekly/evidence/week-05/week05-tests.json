@@ -1,0 +1,233 @@
+{
+  "environment": {
+    "date": "2026-12-08",
+    "os": "Ubuntu 24.04 (may ao cua Claude)",
+    "dotnet_sdk": "10.0.115",
+    "postgresql": "16",
+    "note": "Chay lai tren may Windows + PostgreSQL 18 de co minh chung cua chinh ban"
+  },
+  "main": {
+    "mode": "main",
+    "passed": 20,
+    "total": 20,
+    "results": [
+      {
+        "id": "N1",
+        "name": "GET / cho biết địa chỉ NumberingService",
+        "expected": "200; http://localhost:5101",
+        "actual": "200; http://localhost:5101",
+        "pass": true
+      },
+      {
+        "id": "N2",
+        "name": "GET /doctors đọc từ PostgreSQL",
+        "expected": "200; 4 bác sĩ",
+        "actual": "200; 4 bác sĩ",
+        "pass": true
+      },
+      {
+        "id": "N3",
+        "name": "POST lịch bác sĩ 1 → gRPC cấp số đồng bộ",
+        "expected": "201; Location; Queued số 1",
+        "actual": "201; Queued số 1; Location=/appointments/e58c50a9-9f6f-467e-a7aa-0d090bf646e2; 19 ms",
+        "pass": true
+      },
+      {
+        "id": "N4",
+        "name": "GET Location đọc lại từ PostgreSQL",
+        "expected": "200; Queued số 1; visitDate 2026-11-11",
+        "actual": "200; Queued số 1; visitDate 2026-11-11",
+        "pass": true
+      },
+      {
+        "id": "N5",
+        "name": "Lịch thứ hai cùng bác sĩ, cùng ngày",
+        "expected": "201; Queued số 2",
+        "actual": "201; Queued số 2",
+        "pass": true
+      },
+      {
+        "id": "N6",
+        "name": "5 yêu cầu đồng thời tranh 2 chỗ của slot 3 (P01, P02)",
+        "expected": "2 × 201 số {1,2}; 3 × 409 SLOT_FULL",
+        "actual": "2 × 201 số {1,2}; 3 × 409",
+        "pass": true
+      },
+      {
+        "id": "N7",
+        "name": "Slot 2 đã hết chỗ",
+        "expected": "409 SLOT_FULL",
+        "actual": "409 SLOT_FULL",
+        "pass": true
+      },
+      {
+        "id": "N8",
+        "name": "Slot không thuộc bác sĩ",
+        "expected": "400 SLOT_DOCTOR_MISMATCH",
+        "actual": "400 SLOT_DOCTOR_MISMATCH",
+        "pass": true
+      },
+      {
+        "id": "N9",
+        "name": "Slot không tồn tại",
+        "expected": "404 SLOT_NOT_FOUND",
+        "actual": "404 SLOT_NOT_FOUND",
+        "pass": true
+      },
+      {
+        "id": "N10",
+        "name": "Bác sĩ không tồn tại",
+        "expected": "404 DOCTOR_NOT_FOUND",
+        "actual": "404 DOCTOR_NOT_FOUND",
+        "pass": true
+      },
+      {
+        "id": "N11",
+        "name": "Thiếu tên bệnh nhân",
+        "expected": "400 INVALID_APPOINTMENT",
+        "actual": "400 INVALID_APPOINTMENT",
+        "pass": true
+      },
+      {
+        "id": "N12",
+        "name": "GET /queues/1 (ngày mặc định)",
+        "expected": "200; 2026-11-11; số 1,2 Queued; lastIssuedNumber 2",
+        "actual": "200; 2026-11-11; số 1,2; last 2",
+        "pass": true
+      },
+      {
+        "id": "N13",
+        "name": "DELETE lịch A (P03): Cancelled, giữ số cũ, trả lại chỗ",
+        "expected": "200; Cancelled số 1; slot 1 tăng 1 chỗ",
+        "actual": "200; Cancelled số 1; slot 1: 1 → 2",
+        "pass": true
+      },
+      {
+        "id": "N14",
+        "name": "SignalR đẩy Cancelled tới nhóm của lịch A",
+        "expected": "1 bản tin; status Cancelled",
+        "actual": "1 bản tin; Cancelled",
+        "pass": true
+      },
+      {
+        "id": "N15",
+        "name": "Hủy lần hai",
+        "expected": "409 APPOINTMENT_ALREADY_CANCELLED",
+        "actual": "409 APPOINTMENT_ALREADY_CANCELLED",
+        "pass": true
+      },
+      {
+        "id": "N16",
+        "name": "Hủy lịch không tồn tại",
+        "expected": "404 APPOINTMENT_NOT_FOUND",
+        "actual": "404 APPOINTMENT_NOT_FOUND",
+        "pass": true
+      },
+      {
+        "id": "N17",
+        "name": "Lịch mới sau khi hủy không dùng lại số 1 (P03)",
+        "expected": "201; Queued số 3",
+        "actual": "201; Queued số 3",
+        "pass": true
+      },
+      {
+        "id": "N18",
+        "name": "Hàng đợi bỏ lịch đã hủy",
+        "expected": "số 2,3; queuedCount 2; lastIssuedNumber 3",
+        "actual": "số 2,3; queued 2; last 3",
+        "pass": true
+      },
+      {
+        "id": "N19",
+        "name": "GET /queues lỗi tham số và bác sĩ",
+        "expected": "400 INVALID_DATE; 404 DOCTOR_NOT_FOUND",
+        "actual": "400 INVALID_DATE; 404 DOCTOR_NOT_FOUND",
+        "pass": true
+      },
+      {
+        "id": "N20",
+        "name": "GraphQL tuần 4 đọc PostgreSQL",
+        "expected": "bác sĩ 1: remainingSeats 1, pending 0, queued 2, lastQueueNumber 3",
+        "actual": "{\"id\":1,\"remainingSeats\":1,\"pendingCount\":0,\"queuedCount\":2,\"lastQueueNumber\":3}",
+        "pass": true
+      }
+    ]
+  },
+  "restart": {
+    "mode": "restart",
+    "passed": 2,
+    "total": 2,
+    "results": [
+      {
+        "id": "R1",
+        "name": "Sau khi khởi động lại hai dịch vụ, lịch vẫn còn (N05)",
+        "expected": "200 Queued số 2; 200 Cancelled số 1",
+        "actual": "200; Queued số 2; 200; Cancelled số 1",
+        "pass": true
+      },
+      {
+        "id": "R2",
+        "name": "Số tiếp theo nối dãy cũ, không bắt đầu lại từ 1",
+        "expected": "201; Queued số 4",
+        "actual": "201; Queued số 4",
+        "pass": true
+      }
+    ]
+  },
+  "numbering-off": {
+    "mode": "numbering-off",
+    "passed": 3,
+    "total": 3,
+    "results": [
+      {
+        "id": "F1",
+        "name": "POST khi NumberingService tắt",
+        "expected": "503 NUMBERING_UNAVAILABLE (Unavailable); lịch PendingNumber vẫn được lưu",
+        "actual": "503 NUMBERING_UNAVAILABLE (Unavailable); PendingNumber; 65 ms",
+        "pass": true
+      },
+      {
+        "id": "F1b",
+        "name": "Đọc lại lịch vừa lỗi cấp số",
+        "expected": "200 PendingNumber, chưa có số",
+        "actual": "200; PendingNumber",
+        "pass": true
+      },
+      {
+        "id": "F1c",
+        "name": "Lịch PendingNumber vẫn hủy được để trả chỗ",
+        "expected": "200 Cancelled",
+        "actual": "200; Cancelled",
+        "pass": true
+      }
+    ]
+  },
+  "numbering-slow": {
+    "mode": "numbering-slow",
+    "passed": 3,
+    "total": 3,
+    "results": [
+      {
+        "id": "F2",
+        "name": "POST khi NumberingService chậm hơn deadline",
+        "expected": "503 NUMBERING_UNAVAILABLE (DeadlineExceeded); lịch PendingNumber vẫn được lưu",
+        "actual": "503 NUMBERING_UNAVAILABLE (DeadlineExceeded); PendingNumber; 3088 ms",
+        "pass": true
+      },
+      {
+        "id": "F2b",
+        "name": "Đọc lại lịch vừa lỗi cấp số",
+        "expected": "200 PendingNumber, chưa có số",
+        "actual": "200; PendingNumber",
+        "pass": true
+      },
+      {
+        "id": "F2c",
+        "name": "Lịch PendingNumber vẫn hủy được để trả chỗ",
+        "expected": "200 Cancelled",
+        "actual": "200; Cancelled",
+        "pass": true
+      }
+    ]
+  }
+}

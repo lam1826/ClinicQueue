@@ -1,4 +1,8 @@
+using ClinicQueue.Numbering.Grpc;
+using Grpc.Core;
+using Grpc.Net.Client;
 using Microsoft.AspNetCore.SignalR;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,104 +25,71 @@ builder.Services.AddCors(options =>
 // GT03 §3.2.1 bước 1: đăng ký dịch vụ SignalR vào container DI.
 builder.Services.AddSignalR();
 
-// Thời gian trễ của bước cấp số mô phỏng, đặt trong cấu hình thay vì viết cứng.
-var numberingDelay = TimeSpan.FromSeconds(
-    builder.Configuration.GetValue("Numbering:SimulatedDelaySeconds", 2.0));
+// Tuần 5: dữ liệu chuyển từ RAM sang PostgreSQL. Chuỗi kết nối không chứa mật khẩu;
+// Npgsql đọc mật khẩu từ biến môi trường PGPASSWORD (hoặc tệp pgpass), không ghi vào Git.
+var connectionString = builder.Configuration.GetConnectionString("ClinicQueue")
+    ?? throw new InvalidOperationException("Thieu cau hinh ConnectionStrings:ClinicQueue.");
+builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
+builder.Services.AddSingleton<ClinicStore>();
+
+// Tuần 5 (GT05 §5.3.2): kênh gRPC nội bộ tới NumberingService. Địa chỉ lấy từ cấu hình
+// thay vì ghi cứng như Listing 5.7. Kênh tạo một lần, dùng lại cho mọi yêu cầu (GT05 §5.2.4).
+var numberingAddress = builder.Configuration["Numbering:GrpcAddress"]
+    ?? throw new InvalidOperationException("Thieu cau hinh Numbering:GrpcAddress.");
+var numberingDeadline = TimeSpan.FromSeconds(
+    builder.Configuration.GetValue("Numbering:DeadlineSeconds", 3.0));
+builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(numberingAddress));
+builder.Services.AddSingleton(provider =>
+    new QueueNumbering.QueueNumberingClient(provider.GetRequiredService<GrpcChannel>()));
+
+builder.Services.AddSingleton<SimpleGraphqlExecutor>();
 
 var app = builder.Build();
 app.UseRouting();
 app.UseCors("WebClient");
 
-var doctors = new List<DoctorDto>
-{
-    new(1, "Nguyen Van An", "Noi tong quat"),
-    new(2, "Tran Thi Binh", "Nhi khoa"),
-    new(3, "Le Minh Chau", "Da lieu"),
-    new(4, "Pham Minh Duc", "Tai mui hong")
-};
-
-var slotStart = new DateTimeOffset(
-    2026, 11, 11, 8, 0, 0,
-    TimeSpan.FromHours(7));
-
-var slots = new List<SlotDto>
-{
-    new(1, 1,
-        slotStart,
-        slotStart.AddMinutes(30),
-        3
-    ),
-
-    new(2, 1,
-        slotStart.AddMinutes(30),
-        slotStart.AddMinutes(60),
-        0
-    ),
-
-    new(3, 2,
-        slotStart.AddMinutes(60),
-        slotStart.AddMinutes(90),
-        2
-    )
-};
-
-var appointments = new List<AppointmentDto>();
-var bookingLock = new object();
-
-// Tuần 4: bộ thực thi GraphQL dùng chung dữ liệu và khóa với các endpoint REST.
-var graphqlExecutor = new SimpleGraphqlExecutor(doctors, slots, appointments, bookingLock);
-
 app.MapGet("/", () => Results.Ok(new
 {
     service = "ClinicQueue.AppointmentApi",
     status = "running",
-    graphqlEndpoint = "/graphql"
+    graphqlEndpoint = "/graphql",
+    numberingService = numberingAddress
 }));
 
 // keyword là query tùy chọn; thiếu/rỗng vẫn trả toàn bộ danh sách.
-app.MapGet("/doctors", (string? keyword) =>
+app.MapGet("/doctors", async (string? keyword, ClinicStore store, CancellationToken ct) =>
 {
     var term = keyword?.Trim();
-    var result = string.IsNullOrEmpty(term)
-        ? doctors
-        : doctors.Where(d => d.Name.Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
-
-    return Results.Ok(result);
+    return Results.Ok(await store.GetDoctorsAsync(string.IsNullOrEmpty(term) ? null : term, ct));
 });
 
-app.MapGet("/doctors/{id:int}", (int id) =>
+app.MapGet("/doctors/{id:int}", async (int id, ClinicStore store, CancellationToken ct) =>
 {
-    var doctor = doctors.FirstOrDefault(d => d.Id == id);
+    var doctor = await store.GetDoctorAsync(id, ct);
     return doctor is null
         ? Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."))
         : Results.Ok(doctor);
 });
 
-app.MapGet("/doctors/{id:int}/slots", (int id) =>
+app.MapGet("/doctors/{id:int}/slots", async (int id, ClinicStore store, CancellationToken ct) =>
 {
-    var doctor = doctors.FirstOrDefault(d => d.Id == id);
-
-    if (doctor is null){
-        return Results.NotFound(
-            new ApiError(
-                "DOCTOR_NOT_FOUND",
-                "Khong tim thay bac si."
-            )
-        );
+    if (await store.GetDoctorAsync(id, ct) is null)
+    {
+        return Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."));
     }
 
-    lock (bookingLock){
-        var availableSlots = slots
-            .Where(s => s.DoctorId == id && s.RemainingSeats > 0)
-            .ToList();
-
-        return Results.Ok(availableSlots);
-    }
+    return Results.Ok(await store.GetOpenSlotsAsync(id, ct));
 });
 
-// REST vẫn chịu trách nhiệm tạo tài nguyên (GT03 §3.3). IHubContext được DI đưa vào
-// để mã ngoài lớp hub có thể đẩy thông báo SignalR.
-app.MapPost("/appointments", (CreateAppointmentRequest request, IHubContext<AppointmentHub> hubContext) =>
+// REST ở biên, gRPC ở trong (GT05 §5.3): trình duyệt gửi JSON tới đây; API lưu lịch vào PostgreSQL
+// rồi gọi NumberingService qua gRPC để cấp số, chờ kết quả (đồng bộ) và trả về cho trình duyệt.
+app.MapPost("/appointments", async (
+    CreateAppointmentRequest request,
+    ClinicStore store,
+    QueueNumbering.QueueNumberingClient numberingClient,
+    IHubContext<AppointmentHub> hubContext,
+    ILogger<Program> logger,
+    CancellationToken requestAborted) =>
 {
     if (string.IsNullOrWhiteSpace(request.PatientName)
         || request.DoctorId <= 0
@@ -129,92 +100,114 @@ app.MapPost("/appointments", (CreateAppointmentRequest request, IHubContext<Appo
             "Ten benh nhan va cac ma bac si, khung gio phai hop le."));
     }
 
-    var doctor = doctors.FirstOrDefault(d => d.Id == request.DoctorId);
-
-    if (doctor is null)
+    if (await store.GetDoctorAsync(request.DoctorId, requestAborted) is null)
     {
-        return Results.NotFound(new ApiError(
-            "DOCTOR_NOT_FOUND",
-            "Khong tim thay bac si."));
+        return Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."));
     }
 
-    AppointmentDto appointment;
-
-    lock (bookingLock)
+    // Bước 1: lưu lịch PendingNumber và giữ chỗ trong một giao dịch (P01).
+    var booking = await store.CreateAppointmentAsync(
+        request.PatientName.Trim(), request.DoctorId, request.SlotId, requestAborted);
+    if (booking.Error is not null)
     {
-        var slotIndex = slots.FindIndex(s => s.Id == request.SlotId);
+        return Results.Json(booking.Error, statusCode: booking.StatusCode);
+    }
 
-        if (slotIndex == -1)
+    var appointment = booking.Value!;
+    var location = $"/appointments/{appointment.Id}";
+
+    // Bước 2: gọi gRPC nội bộ. Có deadline (GT05 §5.2.5) và truyền token của yêu cầu HTTP:
+    // trình duyệt bỏ đi thì lời gọi gRPC cũng dừng.
+    try
+    {
+        var reply = await numberingClient.AssignNumberAsync(
+            new AssignNumberRequest { AppointmentId = appointment.Id.ToString() },
+            deadline: DateTime.UtcNow.Add(numberingDeadline),
+            cancellationToken: requestAborted);
+
+        appointment = appointment with
         {
-            return Results.NotFound(new ApiError(
-                "SLOT_NOT_FOUND",
-                "Khong tim thay khung gio."));
-        }
-
-        var slot = slots[slotIndex];
-
-        if (slot.DoctorId != request.DoctorId)
-        {
-            return Results.BadRequest(new ApiError(
-                "SLOT_DOCTOR_MISMATCH",
-                "Khung gio khong thuoc bac si da chon."));
-        }
-
-        if (slot.RemainingSeats <= 0)
-        {
-            return Results.Conflict(new ApiError(
-                "SLOT_FULL",
-                "Khung gio da het cho."));
-        }
-
-        var now = DateTimeOffset.UtcNow;
-        appointment = new AppointmentDto(
-            Id: Guid.NewGuid(),
-            PatientName: request.PatientName.Trim(),
-            DoctorId: request.DoctorId,
-            SlotId: slot.Id,
-            Status: AppointmentStatuses.PendingNumber,
-            QueueNumber: null,
-            CreatedAt: now,
-            UpdatedAt: now);
-
-        appointments.Add(appointment);
-
-        slots[slotIndex] = slot with
-        {
-            RemainingSeats = slot.RemainingSeats - 1
+            Status = reply.Status,
+            QueueNumber = reply.QueueNumber,
+            UpdatedAt = reply.UpdatedAt.ToDateTimeOffset().ToOffset(TimeSpan.FromHours(7))
         };
     }
+    catch (RpcException exception)
+    {
+        // Lịch đã được lưu (bước 1 đã commit) nhưng chưa có số. Không xóa lịch để che lỗi:
+        // trả 503 kèm lịch PendingNumber để người dùng giữ mã và đọc lại sau.
+        // Đây chính là điểm yếu của gọi đồng bộ mà tuần 6 (RabbitMQ) sẽ xử lý.
+        logger.LogWarning(
+            "Goi NumberingService that bai cho lich {AppointmentId}: {StatusCode} {Detail}",
+            appointment.Id, exception.StatusCode, exception.Status.Detail);
 
-    // Khởi động tác vụ nền rồi trả 201 ngay, không chờ cấp số (giống SimulateGradingAsync, GT03 §3.3.1).
-    _ = SimulateNumberingAsync(
-        appointment.Id, appointments, bookingLock, hubContext, numberingDelay, app.Logger);
+        return Results.Json(
+            new NumberingFailedError(
+                "NUMBERING_UNAVAILABLE",
+                $"Da luu lich hen nhung chua cap duoc so thu tu (gRPC {exception.StatusCode}). " +
+                "Lich van giu cho o trang thai PendingNumber; hay giu ma lich va doc lai sau.",
+                exception.StatusCode.ToString(),
+                location,
+                appointment),
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
 
-    return Results.Created(
-        $"/appointments/{appointment.Id}",
-        appointment);
+    // Bước 3: SignalR vẫn đẩy thay đổi tới nhóm của lịch (các tab khác đang theo dõi lịch này).
+    await NotifyStatusChangedAsync(appointment, hubContext);
+
+    return Results.Created(location, appointment);
 });
 
-app.MapGet("/appointments/{id:guid}", (Guid id) =>
+app.MapGet("/appointments/{id:guid}", async (Guid id, ClinicStore store, CancellationToken ct) =>
 {
-    lock (bookingLock)
-    {
-        var appointment = appointments.FirstOrDefault(a => a.Id == id);
+    var appointment = await store.GetAppointmentAsync(id, ct);
+    return appointment is null
+        ? Results.NotFound(new ApiError("APPOINTMENT_NOT_FOUND", "Khong tim thay lich hen."))
+        : Results.Ok(appointment);
+});
 
-        return appointment is null
-            ? Results.NotFound(new ApiError(
-                "APPOINTMENT_NOT_FOUND",
-                "Khong tim thay lich hen."))
-            : Results.Ok(appointment);
+// Tuần 5: hủy lịch theo P03. Trả 200 kèm lịch đã hủy để client hiển thị ngay trạng thái mới.
+app.MapDelete("/appointments/{id:guid}", async (
+    Guid id, ClinicStore store, IHubContext<AppointmentHub> hubContext, CancellationToken ct) =>
+{
+    var result = await store.CancelAppointmentAsync(id, ct);
+    if (result.Error is not null)
+    {
+        return Results.Json(result.Error, statusCode: result.StatusCode);
     }
+
+    await NotifyStatusChangedAsync(result.Value!, hubContext);
+    return Results.Ok(result.Value);
+});
+
+// Tuần 5: hàng đợi hiện tại của một bác sĩ (T09 §3). date dạng yyyy-MM-dd, tùy chọn.
+app.MapGet("/queues/{doctorId:int}", async (int doctorId, string? date, ClinicStore store, CancellationToken ct) =>
+{
+    var doctor = await store.GetDoctorAsync(doctorId, ct);
+    if (doctor is null)
+    {
+        return Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."));
+    }
+
+    DateOnly visitDate;
+    if (string.IsNullOrWhiteSpace(date))
+    {
+        visitDate = await store.GetDefaultQueueDateAsync(doctorId, ct);
+    }
+    else if (!DateOnly.TryParseExact(date.Trim(), "yyyy-MM-dd", out visitDate))
+    {
+        return Results.BadRequest(new ApiError("INVALID_DATE", "Tham so date phai co dang yyyy-MM-dd."));
+    }
+
+    return Results.Ok(await store.GetQueueAsync(doctor, visitDate, ct));
 });
 
 // GT04 §4.3.1: một điểm cuối GraphQL duy nhất cho màn hình tổng quan hàng đợi.
 // REST vẫn dùng cho đặt lịch và tra cứu; GraphQL chỉ đọc, chưa có mutation.
 // Truy vấn sai trả 400 kèm errors (lựa chọn của ví dụ học tập, TH04 bước 9).
-app.MapPost("/graphql", (GraphqlRequest request) =>
+app.MapPost("/graphql", async (GraphqlRequest request, SimpleGraphqlExecutor executor, CancellationToken ct) =>
 {
-    var response = graphqlExecutor.Execute(request.Query);
+    var response = await executor.ExecuteAsync(request.Query, ct);
     return response.HasErrors
         ? Results.BadRequest(response)
         : Results.Ok(response);
@@ -224,72 +217,6 @@ app.MapPost("/graphql", (GraphqlRequest request) =>
 app.MapHub<AppointmentHub>("/hubs/appointments");
 
 app.Run();
-
-// Mô phỏng bước cấp số chạy nền: chờ một khoảng, gán số, rồi đẩy trạng thái mới qua SignalR.
-// Tuần 5 thay phần gán số bằng NumberingService (gRPC); tuần 6 chuyển sang QueueWorker qua RabbitMQ.
-static async Task SimulateNumberingAsync(
-    Guid appointmentId,
-    List<AppointmentDto> appointments,
-    object bookingLock,
-    IHubContext<AppointmentHub> hubContext,
-    TimeSpan delay,
-    ILogger logger)
-{
-    // Tác vụ chạy kiểu "bắn rồi quên" (_ =): nếu không bắt lỗi ở đây, lỗi sẽ mất mà không ai thấy.
-    try
-    {
-        await Task.Delay(delay);
-
-        var updated = AssignSimulatedQueueNumber(appointmentId, appointments, bookingLock);
-        if (updated is null)
-        {
-            return;
-        }
-
-        logger.LogInformation(
-            "Cap so mo phong: lich {AppointmentId} -> {Status}, so {QueueNumber}",
-            updated.Id, updated.Status, updated.QueueNumber);
-
-        await NotifyStatusChangedAsync(updated, hubContext);
-    }
-    catch (Exception exception)
-    {
-        logger.LogError(exception, "Cap so mo phong that bai cho lich {AppointmentId}", appointmentId);
-    }
-}
-
-// Gán số trong cùng khóa với đặt lịch để hai lịch không nhận trùng số.
-// Quy tắc tạm: mỗi bác sĩ một dãy số tăng dần (mọi slot hiện cùng một ngày).
-static AppointmentDto? AssignSimulatedQueueNumber(
-    Guid appointmentId,
-    List<AppointmentDto> appointments,
-    object bookingLock)
-{
-    lock (bookingLock)
-    {
-        var index = appointments.FindIndex(a => a.Id == appointmentId);
-        if (index < 0 || appointments[index].Status != AppointmentStatuses.PendingNumber)
-        {
-            return null;
-        }
-
-        var current = appointments[index];
-        var nextNumber = appointments
-            .Where(a => a.DoctorId == current.DoctorId && a.QueueNumber is not null)
-            .Select(a => a.QueueNumber!.Value)
-            .DefaultIfEmpty(0)
-            .Max() + 1;
-
-        var updated = current with
-        {
-            Status = AppointmentStatuses.Queued,
-            QueueNumber = nextNumber,
-            UpdatedAt = DateTimeOffset.UtcNow
-        };
-        appointments[index] = updated;
-        return updated;
-    }
-}
 
 // Cầu nối giữa dữ liệu và kênh thời gian thực (vai trò của UpdateStatusAsync trong GT03 §3.3.1):
 // chỉ gửi tới nhóm của đúng lịch hẹn, không gửi Clients.All.
@@ -351,6 +278,9 @@ static class AppointmentStatuses
 {
     public const string PendingNumber = "PendingNumber";
     public const string Queued = "Queued";
+    public const string InService = "InService";
+    public const string Completed = "Completed";
+    public const string Cancelled = "Cancelled";
 }
 
 //DTO
@@ -363,6 +293,7 @@ record AppointmentDto(
     string PatientName,
     int DoctorId,
     int SlotId,
+    DateOnly VisitDate,
     string Status,
     int? QueueNumber,
     DateTimeOffset CreatedAt,
@@ -374,3 +305,36 @@ record AppointmentStatusMessage(
     string Status,
     int? QueueNumber,
     DateTimeOffset UpdatedAt);
+
+// 503 khi gọi NumberingService thất bại: vẫn có code/message như ApiError để client cũ đọc được,
+// kèm mã lỗi gRPC, địa chỉ đọc lại và lịch hẹn đã lưu ở trạng thái PendingNumber.
+record NumberingFailedError(
+    string Code,
+    string Message,
+    string GrpcStatus,
+    string Location,
+    AppointmentDto Appointment);
+
+// GET /queues/{doctorId}: hàng đợi của một bác sĩ trong một ngày khám.
+record QueueDto(
+    int DoctorId,
+    string DoctorName,
+    DateOnly VisitDate,
+    int? ServingNumber,   // lượt đang khám; null cho tới khi có chức năng gọi lượt (F06)
+    int LastIssuedNumber, // số lớn nhất đã cấp trong ngày (kể cả số của lịch đã hủy)
+    int QueuedCount,
+    int PendingCount,
+    IReadOnlyList<QueueEntryDto> Entries);
+
+record QueueEntryDto(Guid AppointmentId, int? QueueNumber, string Status, int SlotId);
+
+// Một dòng của màn hình tổng quan GraphQL, tính sẵn bằng SQL.
+record DoctorQueueSummary(
+    int Id,
+    string Name,
+    string Specialty,
+    int OpenSlotCount,
+    int RemainingSeats,
+    int PendingCount,
+    int QueuedCount,
+    int? LastQueueNumber);

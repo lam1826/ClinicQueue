@@ -9,6 +9,7 @@ const slotSelect = document.querySelector("#slot");
 const patientName = document.querySelector("#patient-name");
 const reloadButton = document.querySelector("#reload");
 const readButton = document.querySelector("#read-appointment");
+const cancelButton = document.querySelector("#cancel-appointment");
 const notice = document.querySelector("#notice");
 const lookupForm = document.querySelector("#lookup-form");
 const lookupFields = document.querySelector("#lookup-fields");
@@ -22,8 +23,14 @@ const liveStatusText = document.querySelector("#live-status-text");
 const guidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const statusLabels = {
     PendingNumber: "Đang chờ cấp số",
-    Queued: "Đã có số, chờ đến lượt khám"
+    Queued: "Đã có số, chờ đến lượt khám",
+    InService: "Đang khám",
+    Completed: "Đã khám xong",
+    Cancelled: "Đã hủy"
 };
+// Tuần 5 (P03): chỉ hủy được khi lịch còn chờ cấp số hoặc đang chờ đến lượt.
+const cancellableStatuses = new Set(["PendingNumber", "Queued"]);
+let shownStatus = null;
 let apiBaseUrl;
 let appointmentUrl;
 let bookingNeedsRefresh = false;
@@ -56,6 +63,7 @@ function setBusy(busy) {
     keywordInput.disabled = busy;
     searchButton.disabled = busy;
     readButton.disabled = busy || !appointmentUrl;
+    cancelButton.disabled = busy || !appointmentUrl || !cancellableStatuses.has(shownStatus);
     lookupFields.disabled = busy || !apiBaseUrl;
     form.setAttribute("aria-busy", String(busy));
     lookupForm.setAttribute("aria-busy", String(busy));
@@ -81,9 +89,10 @@ async function request(url, options = {}) {
         if (response.ok) throw responseError("Không đọc được nội dung phản hồi của dịch vụ.");
     }
     if (!response.ok) {
-        throw responseError(data?.message
+        // Giữ cả thân lỗi: tuần 5, lỗi 503 khi cấp số vẫn kèm lịch hẹn đã lưu.
+        throw Object.assign(responseError(data?.message
             ? `${data.message} (${data.code ?? "API_ERROR"}; HTTP ${response.status})`
-            : `Dịch vụ trả HTTP ${response.status}. Hãy kiểm tra yêu cầu.`);
+            : `Dịch vụ trả HTTP ${response.status}. Hãy kiểm tra yêu cầu.`), { data });
     }
     if (data === null) throw responseError("Dịch vụ chưa trả dữ liệu JSON hợp lệ.");
     return { response, data };
@@ -136,6 +145,11 @@ async function loadSlots() {
     }
 }
 
+function setShownStatus(status) {
+    shownStatus = status;
+    cancelButton.disabled = !appointmentUrl || !cancellableStatuses.has(status);
+}
+
 function statusLabel(status) {
     return statusLabels[status] ?? status;
 }
@@ -154,6 +168,7 @@ function renderAppointment(appointment) {
     resultStatus.textContent = statusLabel(appointment.status);
     resultNumber.textContent = appointment.queueNumber ?? "Chưa được cấp";
     resultNumber.dataset.fresh = "false";
+    setShownStatus(appointment.status);
 
     // Bản tin SignalR đã đến trong lúc chờ GET: áp dụng ngay nếu nó mới hơn.
     if (pendingMessage?.appointmentId === appointment.id) {
@@ -177,7 +192,10 @@ function applyStatusMessage(message) {
     resultStatus.textContent = statusLabel(message.status);
     resultNumber.textContent = message.queueNumber ?? "Chưa được cấp";
     resultNumber.dataset.fresh = String(message.queueNumber != null);
-    if (message.queueNumber != null) {
+    setShownStatus(message.status);
+    if (message.status === "Cancelled") {
+        showLookupNotice("Lịch hẹn này đã được hủy.");
+    } else if (message.queueNumber != null) {
         showLookupNotice(`Đã cấp số thứ tự ${message.queueNumber}. Trang tự cập nhật, không cần tải lại.`);
     }
 }
@@ -330,6 +348,13 @@ form.addEventListener("submit", async (event) => {
             : "Đã đặt lịch. Số thứ tự sẽ tự hiện khi được cấp.");
         appointmentResult.focus();
     } catch (error) {
+        // Tuần 5: lịch đã lưu nhưng NumberingService (gRPC) không trả lời kịp → 503 kèm lịch PendingNumber.
+        if (error.response?.status === 503 && error.data?.appointment) {
+            created = true;
+            appointmentUrl = apiUrl(error.data.location ?? `/appointments/${error.data.appointment.id}`);
+            await watchAppointment(error.data.appointment.id);
+            renderAppointment(error.data.appointment);
+        }
         if (error.response?.status === 201) {
             created = true;
             const location = error.response.headers.get("Location");
@@ -396,6 +421,26 @@ readButton.addEventListener("click", async () => {
             showNotice("Đã cập nhật thông tin đặt lịch.");
         }
         showLookupNotice("Đã đọc lại lịch hẹn từ dịch vụ.");
+    } catch (error) {
+        showLookupNotice(error.message, true);
+    } finally {
+        setBusy(false);
+    }
+});
+
+// Tuần 5: DELETE /appointments/{id} (P03). Dịch vụ quyết định có hủy được hay không;
+// trang chỉ hiển thị kết quả và cập nhật lại danh sách khung giờ (chỗ đã được trả lại).
+cancelButton.addEventListener("click", async () => {
+    if (!appointmentUrl) return;
+    setBusy(true);
+    showLookupNotice("Đang hủy lịch hẹn…");
+    try {
+        const { data } = await request(appointmentUrl, { method: "DELETE" });
+        renderAppointment(data);
+        showLookupNotice("Đã hủy lịch hẹn. Chỗ của khung giờ đã được trả lại.");
+        bookingNeedsRefresh = true;
+        await loadSlots();
+        bookingNeedsRefresh = false;
     } catch (error) {
         showLookupNotice(error.message, true);
     } finally {

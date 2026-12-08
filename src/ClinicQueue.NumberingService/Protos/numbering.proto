@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+option csharp_namespace = "ClinicQueue.Numbering.Grpc";
+
+package clinicqueue.numbering;
+
+import "google/protobuf/timestamp.proto";
+
+// Tuần 5 (GT05 §5.3): hợp đồng gRPC nội bộ giữa AppointmentApi và NumberingService.
+// Trình duyệt không gọi dịch vụ này; nó chỉ được AppointmentApi gọi sau khi đã lưu lịch hẹn.
+// Tuyến sinh ra: /clinicqueue.numbering.QueueNumbering/AssignNumber
+service QueueNumbering {
+  // Cấp số thứ tự cho một lịch hẹn đang PendingNumber (P02, P04).
+  // Gọi lại cho lịch đã có số thì trả lại đúng số cũ, không cấp số thứ hai.
+  rpc AssignNumber (AssignNumberRequest) returns (AssignNumberReply);
+}
+
+message AssignNumberRequest {
+  // Guid dạng chuỗi; proto3 không có kiểu uuid riêng.
+  string appointment_id = 1;
+}
+
+message AssignNumberReply {
+  string appointment_id = 1;
+  int32 queue_number = 2;
+  // "Queued" khi vừa cấp số; có thể là trạng thái sau đó nếu lịch đã được xử lý trước.
+  string status = 3;
+  google.protobuf.Timestamp updated_at = 4;
+  // true: lần gọi này vừa cấp số; false: lịch đã có số từ trước (gọi lặp).
+  bool newly_assigned = 5;
+  // Ngày khám dạng yyyy-MM-dd; dãy số tính riêng theo bác sĩ + ngày.
+  string visit_date = 6;
+}

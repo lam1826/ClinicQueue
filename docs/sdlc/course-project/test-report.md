@@ -70,3 +70,12 @@ node scripts/verify-client.cjs
 Dùng cùng CLINICQUEUE_PLAYWRIGHT đã nêu ở trên. Script mặc định ghi kết quả vào artifacts/client-check. Lần tạo hồ sơ dùng CLINICQUEUE_CAPTURE_EVIDENCE=1 sau baseline3; điều kiện này kiểm hashbaseline để không giả tạo bằng chứng BT2. Chạy thông thường với4bác sĩ không cần baseline và không bật capture.
 
 Phần triển khai/kiểm chứng/bài giải tuần2 đã hoàn thiện cho ClinicQueue. Đây là chuyển thể theo lựa chọn người học; không có xác nhận đã nộp hoặc thay bài Catalog/Console của lớp.
+
+## Tuần 5 — gRPC + PostgreSQL — 2026-12-08
+
+- Môi trường: máy Linux của Claude, .NET SDK 10.0.115, PostgreSQL 16; ba tiến trình riêng (NumberingService 5101, AppointmentApi 5100, Client 5200).
+- `dotnet build ClinicQueue.slnx`: 0 cảnh báo, 0 lỗi.
+- `scripts/verify-week05.mjs`: 28/28 PASS qua bốn lượt `main`, `restart`, `numbering-off`, `numbering-slow`. Trình duyệt (Playwright): 4/4 đạt.
+- Chi tiết và cách chạy lại: [minh chứng tuần 5](../../weekly/evidence/week-05/README.md).
+- Kịch bản SignalR tuần 3 và ca G5–G6 GraphQL tuần 4 dựa vào cấp số mô phỏng sau 2 giây. Tuần 5 đã bỏ hành vi này, nên các ca đó không còn áp dụng. Xem [week-05.md](../../weekly/week-05.md#hồi-quy-với-các-tuần-trước).
+- Chưa chạy trên máy Windows + PostgreSQL 18 của người học.

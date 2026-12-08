@@ -1,0 +1,6 @@
+info: Grpc.AspNetCore.Server.ServerCallHandler[28]
+      Service method 'AssignNumber' canceled.
+      System.Threading.Tasks.TaskCanceledException: A task was canceled.
+         at ClinicQueue.NumberingService.Services.NumberingGrpcService.AssignNumber(AssignNumberRequest request, ServerCallContext context) in src/ClinicQueue.NumberingService/Services/NumberingGrpcService.cs:line 31
+         at Grpc.Shared.Server.UnaryServerMethodInvoker`3.AwaitInvoker(Task`1 invokerTask, GrpcActivatorHandle`1 serviceHandle)
+         at Grpc.Shared.Server.UnaryServerMethodInvoker`3.AwaitInvoker(Task`1 invokerTask, GrpcActivatorHandle`1 serviceHandle)

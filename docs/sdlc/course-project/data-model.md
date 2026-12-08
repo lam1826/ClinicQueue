@@ -1,14 +1,15 @@
-# Thiết kế dữ liệu và trạng thái lịch hẹn (bản nháp tuần 4)
+# Thiết kế dữ liệu và trạng thái lịch hẹn
 
-**Tình trạng:** bản nháp lập ngày 2026-12-06 để chuẩn bị tuần 5. Đây là bản thiết kế, chưa phải hệ thống đang chạy:
+**Tình trạng (cập nhật 2026-12-08, tuần 5):**
 
-- Chưa tạo cơ sở dữ liệu và chưa chạy thử đoạn SQL dưới đây trên PostgreSQL.
-- Mã hiện tại vẫn lưu trong RAM.
-- Mô hình trạng thái và quy tắc P01–P03 là **đề xuất, chờ người dùng xác nhận**. Tuần 5 sẽ áp dụng bản đã chốt, kiểm trên PostgreSQL 18 ở máy và ghi kết quả.
+- Người dùng **chốt nguyên bản** mô hình trạng thái và P01–P03 ngày 2026-12-08.
+- Lược đồ đã chạy thành công trên PostgreSQL 16 (máy thử của Claude) qua [db/01-schema.sql](../../../db/01-schema.sql). Cần chạy lại trên PostgreSQL 18 ở máy người học.
+- AppointmentApi và NumberingService dùng lược đồ này từ tuần 5. Kết quả kiểm thử: [minh chứng tuần 5](../../weekly/evidence/week-05/README.md).
+- So với bản nháp, `db/01-schema.sql` thêm `IF NOT EXISTS` và một ràng buộc `(status = 'Cancelled') = (cancelled_at IS NOT NULL)`.
 
 Căn cứ: đề T09 §3 (dữ liệu tối thiểu: bệnh nhân, bác sĩ/phòng khám, slot, số thứ tự, trạng thái lịch hẹn), yêu cầu N05 và quy tắc P01–P04 trong [requirements.md](requirements.md).
 
-## Mô hình trạng thái đề xuất
+## Mô hình trạng thái (đã chốt)
 
 ```mermaid
 stateDiagram-v2
@@ -30,16 +31,16 @@ stateDiagram-v2
 | InService | Completed | Thao tác kết thúc lượt | |
 | PendingNumber, Queued | Cancelled | Bệnh nhân hủy | Không hủy được khi đã InService/Completed |
 
-Các trạng thái `PendingNumber` và `Queued` trùng với mã đang chạy ở tuần 3. `InService`, `Completed`, `Cancelled` sẽ thêm ở tuần 5 cùng `DELETE /appointments/{id}` và `GET /queues/{doctorId}`.
+Các trạng thái `PendingNumber` và `Queued` trùng với mã đang chạy ở tuần 3. Tuần 5 thêm `Cancelled` cùng `DELETE /appointments/{id}` và `GET /queues/{doctorId}`. `InService`, `Completed` đã có trong lược đồ nhưng chờ chức năng gọi lượt (F06).
 
-## Quy tắc P01–P03 đề xuất
+## Quy tắc P01–P03 (đã chốt 2026-12-08)
 
 - **P01, sức chứa slot.** Không giảm chỗ bằng cách đọc rồi ghi. Dùng một câu `UPDATE ... WHERE remaining_seats > 0`, nên hai yêu cầu tranh chỗ cuối chỉ có một yêu cầu được nhận. Khi hủy lịch thì trả lại chỗ.
 - **P02, số thứ tự.** Mỗi bác sĩ và mỗi ngày khám có một dãy số riêng bắt đầu từ 1. Một lịch chỉ có một số. Cơ sở dữ liệu chặn số trùng bằng chỉ mục duy nhất, và mỗi lần lấy số đều đi qua bảng đếm `queue_counters`.
 - **P03, hủy lịch.** Được hủy khi lịch còn `PendingNumber` hoặc `Queued`. Số của lịch đã hủy giữ nguyên trong bản ghi và không cấp lại cho người khác. Khi gọi lượt thì bỏ qua số đã hủy.
 - **Ngày khám** lấy theo giờ Việt Nam: `(start_time AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`.
 
-## Lược đồ SQL (chưa chạy thử)
+## Lược đồ SQL (bản chạy được: db/01-schema.sql)
 
 ```sql
 CREATE TABLE doctors (
@@ -102,7 +103,7 @@ CREATE TABLE queue_counters (
 
 Dữ liệu mẫu giữ đúng bộ dữ liệu RAM hiện tại: 4 bác sĩ, slot 1 (bác sĩ 1, 3 chỗ), slot 2 (bác sĩ 1, 0 chỗ), slot 3 (bác sĩ 2, 2 chỗ), cùng ngày 2026-11-11 từ 08:00 giờ Việt Nam.
 
-## Các thao tác chính (dự kiến cho tuần 5)
+## Các thao tác chính (đã làm ở tuần 5)
 
 **Đặt lịch (P01)**, trong một giao dịch:
 

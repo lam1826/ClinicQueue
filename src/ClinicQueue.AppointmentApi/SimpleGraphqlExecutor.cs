@@ -12,11 +12,9 @@ using System.Text.RegularExpressions;
 //     pendingCount: Int!   queuedCount: Int!   lastQueueNumber: Int
 //   }
 //   type Query { doctors: [DoctorQueue!]! }
-sealed class SimpleGraphqlExecutor(
-    IReadOnlyList<DoctorDto> doctors,
-    List<SlotDto> slots,
-    List<AppointmentDto> appointments,
-    object bookingLock)
+//
+// Tuần 5: dữ liệu lấy từ PostgreSQL qua ClinicStore thay vì các List trong RAM.
+sealed class SimpleGraphqlExecutor(ClinicStore store)
 {
     // Đóng vai trò một phần nhỏ của lược đồ: máy khách chỉ được hỏi các trường này.
     public static readonly string[] SupportedDoctorFields =
@@ -31,7 +29,7 @@ sealed class SimpleGraphqlExecutor(
         "lastQueueNumber"
     ];
 
-    public GraphqlResponse Execute(string? query)
+    public async Task<GraphqlResponse> ExecuteAsync(string? query, CancellationToken ct)
     {
         // Bước 1: truy vấn phải có và đúng dạng mà bộ thực thi này hỗ trợ.
         if (string.IsNullOrWhiteSpace(query))
@@ -59,18 +57,17 @@ sealed class SimpleGraphqlExecutor(
         }
 
         // Bước 3: tạo kết quả chỉ với các trường được yêu cầu.
-        // Đọc trong cùng khóa với đặt lịch và cấp số để các con số nhất quán với nhau.
-        lock (bookingLock)
-        {
-            var result = doctors
-                .Select(doctor => ShapeDoctor(doctor, requestedFields))
-                .ToArray();
+        // Tuần 5: một câu SQL tính mọi trường tổng hợp (một lần đọc nhất quán), thay cho lock trong RAM.
+        // Đánh đổi: trường tính toán không còn "chỉ chạy khi được hỏi"; với 4 bác sĩ thì chấp nhận được.
+        var summaries = await store.GetDoctorQueueSummariesAsync(ct);
+        var result = summaries
+            .Select(doctor => ShapeDoctor(doctor, requestedFields))
+            .ToArray();
 
-            return GraphqlResponse.FromData(new Dictionary<string, object?>
-            {
-                ["doctors"] = result
-            });
-        }
+        return GraphqlResponse.FromData(new Dictionary<string, object?>
+        {
+            ["doctors"] = result
+        });
     }
 
     // Lấy danh sách tên trường trong khối doctors { ... }. Regex chỉ đủ cho truy vấn phẳng:
@@ -94,9 +91,8 @@ sealed class SimpleGraphqlExecutor(
             .ToArray();
     }
 
-    // Mỗi nhánh switch là "bộ phân giải" của một trường. Trường tính toán chỉ chạy khi được hỏi:
-    // truy vấn chỉ cần id, name thì không phải đếm lịch hẹn.
-    private Dictionary<string, object?> ShapeDoctor(DoctorDto doctor, IReadOnlyList<string> requestedFields)
+    // Mỗi nhánh switch là "bộ phân giải" của một trường: chỉ trường được hỏi mới có trong kết quả.
+    private static Dictionary<string, object?> ShapeDoctor(DoctorQueueSummary doctor, IReadOnlyList<string> requestedFields)
     {
         var shaped = new Dictionary<string, object?>();
 
@@ -107,15 +103,11 @@ sealed class SimpleGraphqlExecutor(
                 "id" => doctor.Id,
                 "name" => doctor.Name,
                 "specialty" => doctor.Specialty,
-                "openSlotCount" => slots.Count(s => s.DoctorId == doctor.Id && s.RemainingSeats > 0),
-                "remainingSeats" => slots.Where(s => s.DoctorId == doctor.Id).Sum(s => s.RemainingSeats),
-                "pendingCount" => appointments.Count(a =>
-                    a.DoctorId == doctor.Id && a.Status == AppointmentStatuses.PendingNumber),
-                "queuedCount" => appointments.Count(a =>
-                    a.DoctorId == doctor.Id && a.Status == AppointmentStatuses.Queued),
-                "lastQueueNumber" => appointments
-                    .Where(a => a.DoctorId == doctor.Id)
-                    .Max(a => a.QueueNumber),
+                "openSlotCount" => doctor.OpenSlotCount,
+                "remainingSeats" => doctor.RemainingSeats,
+                "pendingCount" => doctor.PendingCount,
+                "queuedCount" => doctor.QueuedCount,
+                "lastQueueNumber" => doctor.LastQueueNumber,
                 _ => null
             };
         }

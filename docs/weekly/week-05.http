@@ -1,0 +1,42 @@
+### Tuần 5 — gRPC + PostgreSQL (API profile http ở cổng 5100, NumberingService ở 5101)
+@api = http://localhost:5100
+
+### 1. GET / cho biết địa chỉ NumberingService
+GET {{api}}/
+
+### 2. Đặt lịch: API lưu PostgreSQL rồi gọi gRPC cấp số; trả 201 + Location, Queued, có số
+# @name book
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan A", "doctorId": 1, "slotId": 1 }
+
+### 3. Đọc lại lịch vừa đặt
+GET {{api}}{{book.response.headers.Location}}
+
+### 4. Hàng đợi của bác sĩ 1 (ngày mặc định = ngày sớm nhất còn lịch đang hoạt động)
+GET {{api}}/queues/1
+
+### 5. Hàng đợi theo ngày cụ thể
+GET {{api}}/queues/1?date=2026-11-11
+
+### 6. Ngày sai định dạng: 400 INVALID_DATE
+GET {{api}}/queues/1?date=11-11-2026
+
+### 7. Hủy lịch (P03): 200, Cancelled, giữ số cũ, trả lại chỗ
+DELETE {{api}}{{book.response.headers.Location}}
+
+### 8. Hủy lần hai: 409 APPOINTMENT_ALREADY_CANCELLED
+DELETE {{api}}{{book.response.headers.Location}}
+
+### 9. Slot 2 đã hết chỗ: 409 SLOT_FULL
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan B", "doctorId": 1, "slotId": 2 }
+
+### 10. Tắt NumberingService rồi gửi lại: 503 NUMBERING_UNAVAILABLE, lịch PendingNumber vẫn được lưu
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan C", "doctorId": 2, "slotId": 3 }
