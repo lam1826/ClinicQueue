@@ -2,8 +2,9 @@
 
 Hệ thống đặt lịch khám và quản lý hàng đợi cho học phần Phát triển ứng dụng phân tán.
 
-**Trạng thái:** làm cá nhân, 9 tuần; **chương N = tuần N**. Đã chọn Web + PostgreSQL. Tuần 2 hoàn thiện REST/RAM và Web tách riêng. **Tuần 3 (SignalR) đã xong:** API có hub `/hubs/appointments`, đặt lịch trả `PendingNumber` rồi tác vụ nền cấp số mô phỏng và đẩy `AppointmentStatusChanged` tới đúng nhóm của lịch hẹn; Web tự hiện số, tự kết nối lại và đọc lại bằng REST. **Tuần 4 (GraphQL) đã xong:** API có `POST /graphql` cho trang **Tổng quan hàng đợi** (`/tong-quan.html`), máy khách tự chọn trong 8 trường; có bản nháp thiết kế PostgreSQL. **Tuần 5 (gRPC + PostgreSQL) đã xong:** dữ liệu nằm trong PostgreSQL; AppointmentApi gọi `ClinicQueue.NumberingService` qua gRPC nội bộ để cấp số (deadline 3 giây, lỗi trả 503); đủ 6 API tối thiểu với `DELETE /appointments/{id}` và `GET /queues/{doctorId}`. RabbitMQ ở tuần 6.
+**Trạng thái:** làm cá nhân, 9 tuần; **chương N = tuần N**. Đã chọn Web + PostgreSQL. Tuần 2 hoàn thiện REST/RAM và Web tách riêng. **Tuần 3 (SignalR) đã xong:** API có hub `/hubs/appointments`, đặt lịch trả `PendingNumber` rồi tác vụ nền cấp số mô phỏng và đẩy `AppointmentStatusChanged` tới đúng nhóm của lịch hẹn; Web tự hiện số, tự kết nối lại và đọc lại bằng REST. **Tuần 4 (GraphQL) đã xong:** API có `POST /graphql` cho trang **Tổng quan hàng đợi** (`/tong-quan.html`), máy khách tự chọn trong 8 trường; có bản nháp thiết kế PostgreSQL. **Tuần 5 (gRPC + PostgreSQL) đã xong:** dữ liệu nằm trong PostgreSQL; AppointmentApi gọi `ClinicQueue.NumberingService` qua gRPC nội bộ để cấp số (deadline 3 giây, lỗi trả 503); đủ 6 API tối thiểu với `DELETE /appointments/{id}` và `GET /queues/{doctorId}`. **Tuần 6 (RabbitMQ) đã xong:** đặt lịch trả `202 Accepted`, job cấp số đi qua queue bền vững `clinicqueue.numbering.jobs` tới tiến trình mới `ClinicQueue.QueueWorker` (manual ACK, idempotent, có outbox khi RabbitMQ tắt); gọi lượt (F06) qua `POST /queues/{doctorId}/call-next` và trang **Gọi lượt**; `ClinicQueue.Contracts` chứa hợp đồng message; NumberingService gRPC được bỏ (logic cấp số chuyển vào worker).
 
+- [Tuần 6 — RabbitMQ, QueueWorker và gọi lượt](docs/weekly/week-06.md)
 - [Tuần 5 — gRPC nội bộ cấp số và PostgreSQL](docs/weekly/week-05.md)
 - [Tuần 4 — GraphQL: màn hình tổng quan hàng đợi](docs/weekly/week-04.md)
 - [Tuần 3 — SignalR: đẩy số thứ tự về trình duyệt](docs/weekly/week-03.md)
@@ -23,17 +24,17 @@ Thư mục dự án: `ClinicQueue`. Solution ở root; các project dưới `src
 
 ## Chạy các dịch vụ
 
-Lần đầu, tạo cơ sở dữ liệu theo [week-05.md, mục Chuẩn bị PostgreSQL](docs/weekly/week-05.md#chuẩn-bị-postgresql-một-lần). Mở ba terminal tại thư mục dự án ClinicQueue, mỗi terminal đặt `$env:PGPASSWORD = '<mật khẩu tài khoản clinicqueue>'` trước:
+Lần đầu, tạo cơ sở dữ liệu theo [week-05.md, mục Chuẩn bị PostgreSQL](docs/weekly/week-05.md#chuẩn-bị-postgresql-một-lần), rồi chạy thêm `db/04-tuan6-hang-doi.sql` và chạy RabbitMQ theo [week-06.md, mục Chuẩn bị](docs/weekly/week-06.md#chuẩn-bị-một-lần). Mở ba terminal tại thư mục dự án ClinicQueue, mỗi terminal đặt `$env:PGPASSWORD = '<mật khẩu tài khoản clinicqueue>'` trước:
 
 ```powershell
-dotnet run --project src/ClinicQueue.NumberingService --launch-profile http
 dotnet run --project src/ClinicQueue.AppointmentApi --launch-profile http
+dotnet run --project src/ClinicQueue.QueueWorker
 dotnet run --project src/ClinicQueue.Client --launch-profile http
 ```
 
-Mở http://localhost:5200; API ở http://localhost:5100; NumberingService (gRPC, chỉ API gọi) ở http://localhost:5101. Cấu hình nằm trong Client appsettings (`Api:BaseUrl`), API appsettings (`Cors:AllowedOrigins`, `ConnectionStrings:ClinicQueue`, `Numbering:GrpcAddress`, `Numbering:DeadlineSeconds`) và profile http của từng project.
+Mở http://localhost:5200; API ở http://localhost:5100; giao diện quản trị RabbitMQ ở http://localhost:15672 (guest/guest). QueueWorker không có cổng HTTP. Cấu hình nằm trong Client appsettings (`Api:BaseUrl`), API appsettings (`Cors:AllowedOrigins`, `ConnectionStrings:ClinicQueue`, `RabbitMq:*`, `Outbox:*`), QueueWorker appsettings (`ConnectionStrings:ClinicQueue`, `RabbitMq:*`, `Worker:*`).
 
-Trên trang chủ, chọn **Đặt lịch khám**, đặt một khung giờ: số thứ tự hiện ngay vì API chờ NumberingService cấp số. Dùng **Tra cứu lịch hẹn** để mở lại lịch bằng mã; **Hủy lịch hẹn** để hủy khi lịch còn chờ. Nếu NumberingService tắt, đặt lịch báo lỗi 503 nhưng lịch vẫn được lưu ở trạng thái chờ cấp số.
+Trên trang chủ, chọn **Đặt lịch khám**, đặt một khung giờ: API trả 202 ngay, số thứ tự hiện sau khoảng một giây khi QueueWorker cấp xong. Dùng **Tra cứu lịch hẹn** để mở lại lịch bằng mã; **Hủy lịch hẹn** để hủy khi lịch còn chờ. Trang **Gọi lượt** (http://localhost:5200/goi-luot.html) gọi lượt tiếp theo của từng bác sĩ. Nếu QueueWorker tắt, lịch vẫn được nhận và chờ trong RabbitMQ; bật lại worker thì được cấp số.
 
 - [Giải thích tách client/server và từng phần mã](Giai_thich/Tach_Client_Server_Tuan2.md)
 - [Triển khai](docs/sdlc/course-project/implementation.md)
@@ -41,6 +42,13 @@ Trên trang chủ, chọn **Đặt lịch khám**, đặt một khung giờ: s�
 
 
 Trang **Tổng quan** (http://localhost:5200/tong-quan.html) cho quầy tiếp đón: bảng hàng đợi theo bác sĩ lấy bằng một truy vấn GraphQL, tự làm mới mỗi 10 giây, kèm khu thử truy vấn với các trường khác nhau.
+
+## Bộ hoàn tất tuần 6
+
+- [Tổng kết, đối chiếu GT06, chạy và quan sát](docs/weekly/week-06.md)
+- [Minh chứng: 23 ca tích hợp, 5 kịch bản lỗi, 5 ca trình duyệt trên Windows](docs/weekly/evidence/week-06/README.md)
+- [Request mẫu](docs/weekly/week-06.http)
+- [Giải thích từng phần và ôn tập GT06](Giai_thich/On_tap_Tuan6.md) (chỉ có trên máy)
 
 ## Bộ hoàn tất tuần 5
 

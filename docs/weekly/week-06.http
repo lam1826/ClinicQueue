@@ -1,0 +1,36 @@
+### Tuần 6 — RabbitMQ + QueueWorker (API profile http ở cổng 5100)
+@api = http://localhost:5100
+
+### 1. GET / cho biết tên hai queue
+GET {{api}}/
+
+### 2. Đặt lịch: 202 Accepted + Location, trạng thái PendingNumber (worker cấp số sau)
+# @name book
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan A", "doctorId": 1, "slotId": 1 }
+
+### 3. Đọc lại sau 1 giây: Queued, có số (nếu worker đang chạy)
+GET {{api}}{{book.response.headers.Location}}
+
+### 4. Hàng đợi bác sĩ 1: servingNumber, entries
+GET {{api}}/queues/1?date=2026-11-11
+
+### 5. F06 gọi lượt: 202 + Location tới hàng đợi
+POST {{api}}/queues/1/call-next?date=2026-11-11
+
+### 5b. Gọi lượt có kiểm tra: worker chỉ làm khi chưa phục vụ ai. Gửi hai lần vẫn chỉ tiến một lượt
+POST {{api}}/queues/1/call-next?date=2026-11-11&expectedServing=none
+
+### 6. Đọc hàng đợi sau khi gọi: số nhỏ nhất chuyển InService
+GET {{api}}/queues/1?date=2026-11-11
+
+### 7. Hủy lịch đang khám: 409 APPOINTMENT_CANNOT_CANCEL
+DELETE {{api}}{{book.response.headers.Location}}
+
+### 8. Gọi lượt bác sĩ không tồn tại: 404
+POST {{api}}/queues/99/call-next
+
+### 9. Ngày sai định dạng: 400 INVALID_DATE
+POST {{api}}/queues/1/call-next?date=11-11-2026

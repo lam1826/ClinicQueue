@@ -7,18 +7,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- GT05 §5.2.2: dùng chung hợp đồng với NumberingService, chỉ sinh mã phía client. -->
-    <Protobuf Include="..\ClinicQueue.NumberingService\Protos\numbering.proto" GrpcServices="Client" Link="Protos\numbering.proto" />
+    <!-- Tuần 6: tên queue và kiểu message dùng chung với QueueWorker (GT06 §6.3). -->
+    <ProjectReference Include="..\ClinicQueue.Contracts\ClinicQueue.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
-    <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
-    <PackageReference Include="Grpc.Tools" Version="2.86.0">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
     <PackageReference Include="Npgsql" Version="11.0.0" />
+    <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
   </ItemGroup>
 
 </Project>

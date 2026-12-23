@@ -14,3 +14,9 @@ INSERT INTO slots (id, doctor_id, start_time, end_time, capacity, remaining_seat
     (2, 1, '2026-11-11 08:30:00+07', '2026-11-11 09:00:00+07', 2, 0),
     (3, 2, '2026-11-11 09:00:00+07', '2026-11-11 09:30:00+07', 2, 2)
 ON CONFLICT (id) DO NOTHING;
+
+-- Tuần 6: thêm một slot rộng (10 chỗ) để thử nhiều worker cạnh tranh và gọi lượt nhiều lần.
+-- Chạy lại tệp này trên CSDL cũ chỉ thêm slot 4, không đụng slot 1–3.
+INSERT INTO slots (id, doctor_id, start_time, end_time, capacity, remaining_seats) VALUES
+    (4, 3, '2026-11-11 13:30:00+07', '2026-11-11 15:30:00+07', 10, 10)
+ON CONFLICT (id) DO NOTHING;

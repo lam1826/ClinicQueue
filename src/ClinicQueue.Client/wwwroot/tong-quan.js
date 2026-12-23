@@ -88,19 +88,21 @@ function renderRows(doctors) {
     }
     rows.replaceChildren(...doctors.map(doctor => {
         const tr = document.createElement("tr");
+        // Nhãn từng ô dùng cho dạng thẻ trên điện thoại; class nhấn các số cần chú ý.
         const cells = [
-            [doctor.name, ""],
-            [doctor.specialty, ""],
-            [formatNumber(doctor.openSlotCount), "num"],
-            [formatNumber(doctor.remainingSeats), "num"],
-            [formatNumber(doctor.pendingCount), "num"],
-            [formatNumber(doctor.queuedCount), "num"],
-            [formatNumber(doctor.lastQueueNumber), "num"]
+            [doctor.name, "doctor-name", "Bác sĩ"],
+            [doctor.specialty, "specialty", "Chuyên khoa"],
+            [formatNumber(doctor.openSlotCount), "num", "Khung giờ còn chỗ"],
+            [formatNumber(doctor.remainingSeats), doctor.remainingSeats === 0 ? "num is-full" : "num", "Chỗ còn"],
+            [formatNumber(doctor.pendingCount), doctor.pendingCount > 0 ? "num is-pending" : "num", "Chờ cấp số"],
+            [formatNumber(doctor.queuedCount), "num", "Đã có số"],
+            [formatNumber(doctor.lastQueueNumber), "num", "Số cấp gần nhất"]
         ];
-        for (const [text, className] of cells) {
+        for (const [text, className, label] of cells) {
             const td = document.createElement("td");
             td.textContent = text;
-            if (className) td.className = className;
+            td.className = className;
+            td.dataset.label = label;
             tr.append(td);
         }
         return tr;

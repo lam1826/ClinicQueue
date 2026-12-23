@@ -1,0 +1,15 @@
+Using launch settings from src/ClinicQueue.AppointmentApi/Properties/launchSettings.json...
+info: Microsoft.Hosting.Lifetime[14]
+      Now listening on: http://localhost:5100
+info: Microsoft.Hosting.Lifetime[0]
+      Application started. Press Ctrl+C to shut down.
+info: Microsoft.Hosting.Lifetime[0]
+      Hosting environment: Development
+info: Microsoft.Hosting.Lifetime[0]
+      Content root path: /home/user/work/cq/src/ClinicQueue.AppointmentApi
+info: NumberingOutboxRelay[0]
+      Tao job cap so cho 1 lich PendingNumber con sot lai
+info: RabbitMqPublisher[0]
+      Da ket noi RabbitMQ localhost:5672
+info: NumberingOutboxRelay[0]
+      Outbox: da gui job cap so cho lich 22222222-2222-4222-8222-222222222222

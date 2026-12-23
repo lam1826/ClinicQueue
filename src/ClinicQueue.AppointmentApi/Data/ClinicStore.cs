@@ -3,7 +3,7 @@ using Npgsql;
 // Tuần 5: mọi truy cập PostgreSQL của AppointmentApi nằm ở đây, thay cho các List trong RAM
 // và lock (bookingLock) của tuần 2–4. Khóa trong RAM chỉ bảo vệ được một tiến trình;
 // giao dịch + câu lệnh có điều kiện của PostgreSQL bảo vệ cả khi có nhiều tiến trình
-// (AppointmentApi, NumberingService, sau này là QueueWorker) cùng ghi một cơ sở dữ liệu.
+// (AppointmentApi, QueueWorker từ tuần 6) cùng ghi một cơ sở dữ liệu.
 sealed class ClinicStore(NpgsqlDataSource dataSource)
 {
     // Cột chung khi đọc một lịch hẹn, kèm tên bệnh nhân từ bảng patients.
@@ -71,7 +71,8 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
 
     // Đặt lịch theo P01, trong một giao dịch: giữ chỗ bằng một câu UPDATE có điều kiện,
     // rồi tạo bệnh nhân và lịch hẹn PendingNumber. Lỗi ở bất kỳ bước nào thì rollback, không mất chỗ.
-    public async Task<StoreResult<AppointmentDto>> CreateAppointmentAsync(
+    // Tuần 6: cùng giao dịch đó ghi thêm job cấp số vào outbox (numbering_requests).
+    public async Task<StoreResult<CreatedBooking>> CreateAppointmentAsync(
         string patientName, int doctorId, int slotId, CancellationToken ct)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct);
@@ -92,7 +93,8 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
         if (await reserve.ExecuteScalarAsync(ct) is not DateTime startTime)
         {
             await transaction.RollbackAsync(ct);
-            return await ExplainReserveFailureAsync(connection, doctorId, slotId, ct);
+            var failure = await ExplainReserveFailureAsync(connection, doctorId, slotId, ct);
+            return new StoreResult<CreatedBooking>(null, failure.StatusCode, failure.Error);
         }
 
         var patientId = Guid.NewGuid();
@@ -120,10 +122,20 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
             await insertAppointment.ExecuteNonQueryAsync(ct);
         }
 
+        var jobId = Guid.NewGuid();
+        await using (var insertJob = new NpgsqlCommand(
+            "INSERT INTO numbering_requests (appointment_id, job_id) VALUES (@appointmentId, @jobId)",
+            connection, transaction))
+        {
+            insertJob.Parameters.AddWithValue("appointmentId", appointmentId);
+            insertJob.Parameters.AddWithValue("jobId", jobId);
+            await insertJob.ExecuteNonQueryAsync(ct);
+        }
+
         await transaction.CommitAsync(ct);
 
         var created = await GetAppointmentAsync(appointmentId, ct);
-        return StoreResult<AppointmentDto>.Ok(created!);
+        return StoreResult<CreatedBooking>.Ok(new CreatedBooking(created!, jobId));
     }
 
     // Câu UPDATE không cho biết vì sao 0 dòng; đọc lại slot để trả đúng mã lỗi như tuần 2.
@@ -164,7 +176,7 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
 
-        // FOR UPDATE: nếu NumberingService đang cấp số cho đúng lịch này, câu lệnh chờ nó xong
+        // FOR UPDATE: nếu QueueWorker đang cấp số cho đúng lịch này, câu lệnh chờ nó xong
         // rồi mới đọc trạng thái mới, nên không có chuyện vừa hủy vừa nhận số.
         await using var select = new NpgsqlCommand(
             "SELECT status, slot_id FROM appointments WHERE id = @id FOR UPDATE",
@@ -217,6 +229,73 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
 
         var cancelled = await GetAppointmentAsync(id, ct);
         return StoreResult<AppointmentDto>.Ok(cancelled!);
+    }
+
+    // ---- Tuần 6: outbox job cấp số ----
+
+    // Tạo job cho lịch PendingNumber chưa có job (lịch còn sót từ tuần 5). Trả về số job vừa tạo.
+    public async Task<int> BackfillNumberingRequestsAsync(CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            INSERT INTO numbering_requests (appointment_id, job_id)
+            SELECT a.id, gen_random_uuid() FROM appointments a
+            WHERE a.status = 'PendingNumber'
+              AND NOT EXISTS (SELECT 1 FROM numbering_requests r WHERE r.appointment_id = a.id)
+            """);
+        return await command.ExecuteNonQueryAsync(ct);
+    }
+
+    // Job cần gửi: chưa gửi lần nào (quá 3 giây, để không tranh với POST đang tự gửi),
+    // hoặc đã gửi từ lâu mà lịch vẫn PendingNumber (job có thể đã bị loại bỏ).
+    public async Task<IReadOnlyList<PendingNumberingRequest>> GetNumberingRequestsToPublishAsync(
+        TimeSpan republishAfter, int limit, CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            SELECT r.appointment_id, r.job_id FROM numbering_requests r
+            JOIN appointments a ON a.id = r.appointment_id
+            WHERE a.status = 'PendingNumber'
+              AND ((r.published_at IS NULL AND r.created_at < now() - interval '3 seconds')
+                   OR r.published_at < now() - @republishAfter)
+            ORDER BY r.created_at
+            LIMIT @limit
+            """);
+        command.Parameters.AddWithValue("republishAfter", republishAfter);
+        command.Parameters.AddWithValue("limit", limit);
+
+        var result = new List<PendingNumberingRequest>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new PendingNumberingRequest(reader.GetGuid(0), reader.GetGuid(1)));
+        }
+        return result;
+    }
+
+    public async Task MarkNumberingPublishedAsync(Guid appointmentId, CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            UPDATE numbering_requests
+            SET published_at = now(), publish_attempts = publish_attempts + 1, last_error = NULL
+            WHERE appointment_id = @id
+            """);
+        command.Parameters.AddWithValue("id", appointmentId);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task MarkNumberingPublishFailedAsync(Guid appointmentId, string error, CancellationToken ct)
+    {
+        await using var command = dataSource.CreateCommand(
+            """
+            UPDATE numbering_requests
+            SET publish_attempts = publish_attempts + 1, last_error = left(@error, 500)
+            WHERE appointment_id = @id
+            """);
+        command.Parameters.AddWithValue("id", appointmentId);
+        command.Parameters.AddWithValue("error", error);
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     // Ngày mặc định cho GET /queues/{doctorId}: ngày khám sớm nhất còn lịch đang hoạt động,
@@ -337,6 +416,10 @@ sealed class ClinicStore(NpgsqlDataSource dataSource)
     // Npgsql trả timestamptz theo UTC; đổi sang +07:00 để JSON giống dữ liệu RAM các tuần trước.
     private static DateTimeOffset ToVietnamTime(DateTimeOffset value) => value.ToOffset(TimeSpan.FromHours(7));
 }
+
+// Tuần 6: kết quả đặt lịch kèm mã job cấp số đã ghi vào outbox.
+sealed record CreatedBooking(AppointmentDto Appointment, Guid JobId);
+sealed record PendingNumberingRequest(Guid AppointmentId, Guid JobId);
 
 // Kết quả thao tác ghi: hoặc có giá trị, hoặc có mã HTTP + lỗi để endpoint trả về.
 sealed record StoreResult<T>(T? Value, int StatusCode, ApiError? Error)

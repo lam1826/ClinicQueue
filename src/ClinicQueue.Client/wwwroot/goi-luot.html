@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Màn hình gọi lượt khám theo bác sĩ của ClinicQueue.">
+    <title>ClinicQueue · Gọi lượt</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232453a6'/%3E%3Cpath d='M16 8v16M8 16h16' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/goi-luot.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Đến nội dung chính</a>
+    <header class="site-header">
+        <div class="container header-inner">
+            <a class="brand" href="/" aria-label="ClinicQueue, trang chủ">
+                <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+                ClinicQueue
+            </a>
+            <nav aria-label="Điều hướng chính">
+                <a href="/#dat-lich">Đặt lịch</a>
+                <a href="/#tra-cuu">Tra cứu</a>
+                <a href="/tong-quan.html">Tổng quan</a>
+                <a href="/goi-luot.html" aria-current="page">Gọi lượt</a>
+            </nav>
+        </div>
+    </header>
+
+    <main id="main" class="container dashboard" tabindex="-1">
+        <div class="section-heading">
+            <div>
+                <h1 class="page-title">Gọi lượt khám</h1>
+                <p class="section-description">Dành cho bác sĩ hoặc điều dưỡng: chọn bác sĩ, bấm “Gọi lượt tiếp”. Lượt đang khám chuyển sang đã khám xong, số nhỏ nhất đang chờ được gọi vào.</p>
+            </div>
+        </div>
+
+        <div class="call-layout">
+            <section class="serving-card" aria-labelledby="serving-title">
+                <label for="call-doctor">Bác sĩ</label>
+                <select id="call-doctor"><option value="">Đang tải…</option></select>
+                <p id="serving-title" class="serving-label" style="margin-top:18px">Đang phục vụ số</p>
+                <p id="serving-number" class="serving-number" aria-live="polite">—</p>
+                <p id="serving-meta" class="serving-meta"></p>
+                <div class="call-actions">
+                    <button id="call-next" type="button" disabled>Gọi lượt tiếp</button>
+                    <button id="refresh-queue" type="button" class="secondary" disabled>Đọc lại hàng đợi</button>
+                </div>
+                <p id="call-notice" class="notice" role="status"></p>
+            </section>
+
+            <section aria-labelledby="queue-title">
+                <h2 id="queue-title" style="font-size:1.2rem;margin-bottom:12px">Hàng đợi trong ngày</h2>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col" class="num">Số</th>
+                                <th scope="col">Trạng thái</th>
+                                <th scope="col">Mã lịch hẹn</th>
+                            </tr>
+                        </thead>
+                        <tbody id="call-rows"><tr><td colspan="3">Chọn bác sĩ.</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        <div class="container footer-inner">
+            <p><strong>ClinicQueue</strong> <span>· Bản thực hành</span></p>
+            <p>Gọi lượt đi qua RabbitMQ: API nhận lệnh, QueueWorker đổi lượt.</p>
+        </div>
+    </footer>
+</body>
+</html>

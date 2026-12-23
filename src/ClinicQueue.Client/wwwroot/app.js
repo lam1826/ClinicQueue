@@ -89,10 +89,10 @@ async function request(url, options = {}) {
         if (response.ok) throw responseError("Không đọc được nội dung phản hồi của dịch vụ.");
     }
     if (!response.ok) {
-        // Giữ cả thân lỗi: tuần 5, lỗi 503 khi cấp số vẫn kèm lịch hẹn đã lưu.
+        // Giữ cả thân lỗi để nơi gọi đọc được code/message của API.
         throw Object.assign(responseError(data?.message
             ? `${data.message} (${data.code ?? "API_ERROR"}; HTTP ${response.status})`
-            : `Dịch vụ trả HTTP ${response.status}. Hãy kiểm tra yêu cầu.`), { data });
+            : `Dịch vụ đang gặp sự cố (HTTP ${response.status}). Hãy thử lại sau ít phút hoặc bấm “Tải lại danh sách”.`), { data });
     }
     if (data === null) throw responseError("Dịch vụ chưa trả dữ liệu JSON hợp lệ.");
     return { response, data };
@@ -278,6 +278,29 @@ function scheduleRealtimeStart() {
     realtimeRetryTimer = setTimeout(startRealtime, 5000);
 }
 
+// Tuần 6 (GT06 tr. 13, 18): POST trả 202 khi lịch còn PendingNumber; QueueWorker cấp số sau đó.
+// Ở tuần 6, máy chủ chưa có đường đẩy kết quả của worker về trình duyệt (tuần 7 thêm NotificationService),
+// nên trang đọc lại trạng thái bằng GET mỗi giây, tối đa 20 lần. Hết lượt mà chưa có số thì báo người dùng.
+let pollToken = 0;
+async function pollUntilNumbered(id) {
+    const token = ++pollToken;
+    for (let attempt = 0; attempt < 20; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        if (token !== pollToken || currentAppointmentId !== id.toLowerCase()) return; // đã chuyển sang lịch khác
+        try {
+            const { data } = await request(apiUrl(`/appointments/${id}`));
+            renderAppointment(data);
+            if (data.status !== "PendingNumber") {
+                if (data.queueNumber != null) showLookupNotice(`Đã cấp số thứ tự ${data.queueNumber}.`);
+                return;
+            }
+        } catch {
+            // lỗi mạng tạm thời: thử lại ở vòng sau
+        }
+    }
+    showLookupNotice("Chưa có số sau 20 giây: QueueWorker có thể đang tắt. Yêu cầu vẫn nằm trong hàng đợi; dùng “Đọc lại lịch hẹn” sau.", true);
+}
+
 async function start() {
     setBusy(true);
     showNotice("Đang tải danh sách bác sĩ…");
@@ -345,17 +368,12 @@ form.addEventListener("submit", async (event) => {
         bookingNeedsRefresh = false;
         showNotice(saved.queueNumber != null
             ? "Đã đặt lịch và đã có số thứ tự."
-            : "Đã đặt lịch. Số thứ tự sẽ tự hiện khi được cấp.");
+            : "Đã đặt lịch (HTTP 202). Yêu cầu cấp số đang chờ QueueWorker xử lý; số sẽ tự hiện.");
         appointmentResult.focus();
+        if (saved.status === "PendingNumber") pollUntilNumbered(saved.id);
     } catch (error) {
-        // Tuần 5: lịch đã lưu nhưng NumberingService (gRPC) không trả lời kịp → 503 kèm lịch PendingNumber.
-        if (error.response?.status === 503 && error.data?.appointment) {
-            created = true;
-            appointmentUrl = apiUrl(error.data.location ?? `/appointments/${error.data.appointment.id}`);
-            await watchAppointment(error.data.appointment.id);
-            renderAppointment(error.data.appointment);
-        }
-        if (error.response?.status === 201) {
+        // Tuần 6: 202 Accepted cũng là "đã tạo"; nếu bước sau lỗi vẫn không được đặt lại.
+        if (error.response?.status === 201 || error.response?.status === 202) {
             created = true;
             const location = error.response.headers.get("Location");
             appointmentUrl = location ? apiUrl(location) : undefined;
@@ -397,6 +415,7 @@ lookupForm.addEventListener("submit", async event => {
         appointmentUrl = url;
         renderAppointment(data);
         showLookupNotice("Đã tìm thấy lịch hẹn.");
+        if (data.status === "PendingNumber") pollUntilNumbered(data.id);
     } catch (error) {
         currentAppointmentId = previousId; // không tìm thấy: tiếp tục theo dõi lịch đang hiển thị
         const message = error.response?.status === 404

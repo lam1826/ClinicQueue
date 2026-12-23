@@ -9,6 +9,14 @@
 
 Căn cứ: đề T09 §3 (dữ liệu tối thiểu: bệnh nhân, bác sĩ/phòng khám, slot, số thứ tự, trạng thái lịch hẹn), yêu cầu N05 và quy tắc P01–P04 trong [requirements.md](requirements.md).
 
+## Bổ sung tuần 6 (2026-12-09)
+
+- Bảng `numbering_requests` (outbox job cấp số) và `processed_commands` (lệnh gọi lượt đã xử lý): [db/04-tuan6-hang-doi.sql](../../../db/04-tuan6-hang-doi.sql).
+- Cấp số và gọi lượt chỉ do **QueueWorker** ghi. NumberingService (tuần 5) đã bỏ; câu SQL cấp số giữ nguyên, chuyển sang `QueueWorker/QueueDatabase.cs`.
+- Gọi lượt (F06) trong một giao dịch: khóa dòng `queue_counters` của bác sĩ + ngày → ghi `CommandId` (trùng thì dừng) → `InService → Completed` → số nhỏ nhất còn `Queued` → `InService` → `serving_number` = số vừa gọi, hoặc `NULL` khi không còn ai chờ.
+- Lệnh gọi lượt mang theo lượt người bấm đang thấy (`expectedServing`); lượt đã đổi thì worker bỏ lệnh (2026-12-15).
+- Slot 4 (bác sĩ 3, 10 chỗ) thêm vào dữ liệu mẫu để thử nhiều worker và gọi lượt nhiều lần.
+
 ## Mô hình trạng thái (đã chốt)
 
 ```mermaid
@@ -31,7 +39,7 @@ stateDiagram-v2
 | InService | Completed | Thao tác kết thúc lượt | |
 | PendingNumber, Queued | Cancelled | Bệnh nhân hủy | Không hủy được khi đã InService/Completed |
 
-Các trạng thái `PendingNumber` và `Queued` trùng với mã đang chạy ở tuần 3. Tuần 5 thêm `Cancelled` cùng `DELETE /appointments/{id}` và `GET /queues/{doctorId}`. `InService`, `Completed` đã có trong lược đồ nhưng chờ chức năng gọi lượt (F06).
+Các trạng thái `PendingNumber` và `Queued` trùng với mã đang chạy ở tuần 3. Tuần 5 thêm `Cancelled` cùng `DELETE /appointments/{id}` và `GET /queues/{doctorId}`. Tuần 6 dùng `InService`, `Completed` cho chức năng gọi lượt (F06).
 
 ## Quy tắc P01–P03 (đã chốt 2026-12-08)
 

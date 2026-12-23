@@ -23,6 +23,7 @@
                 <a href="#dat-lich">Đặt lịch</a>
                 <a href="#tra-cuu">Tra cứu</a>
                 <a href="/tong-quan.html">Tổng quan</a>
+                <a href="/goi-luot.html">Gọi lượt</a>
             </nav>
         </div>
     </header>
@@ -52,7 +53,7 @@
                     </div>
                     <dl class="ticket-time">
                         <dt>Giờ khám đã chọn</dt>
-                        <dd>09:30 <span>·</span> 12 tháng 11</dd>
+                        <dd>09:30 <span>·</span> Ngày bạn chọn</dd>
                     </dl>
                     <div class="ticket-stub">
                         <dl class="ticket-number">
@@ -65,7 +66,7 @@
                         </div>
                     </div>
                 </div>
-                <figcaption>Số thứ tự tự cập nhật sau khi đặt. Theo dõi lượt đang phát triển.</figcaption>
+                <figcaption>Sau khi đặt, số thứ tự tự hiện trên trang, không cần tải lại.</figcaption>
             </figure>
         </section>
 
@@ -96,12 +97,12 @@
                         <h2 id="booking-title">Đặt lịch khám</h2>
                         <p class="section-description">Chọn bác sĩ, giờ khám và nhập tên người khám.</p>
                     </div>
-                    <button id="reload" type="button" class="secondary">Tải lại danh sách</button>
                 </div>
                 <form id="doctor-search-form" class="doctor-search" role="search" aria-label="Tìm bác sĩ">
                     <label for="keyword">Tìm bác sĩ theo tên</label>
                     <input id="keyword" name="keyword" type="search" placeholder="Ví dụ An">
                     <button id="search" type="submit" class="secondary">Tìm bác sĩ</button>
+                    <button id="reload" type="button" class="link-button">Tải lại danh sách</button>
                 </form>
                 <form id="booking-form">
                     <fieldset id="booking-fields" disabled>
@@ -142,18 +143,28 @@
                 <p id="empty-result" class="empty-result">Lịch hẹn sẽ xuất hiện ở đây sau khi bạn đặt lịch hoặc tra cứu.</p>
                 <div id="appointment" class="appointment-result" tabindex="-1" hidden>
                     <h3>Lịch hẹn đang xem</h3>
-                    <dl>
-                        <dt>Người khám</dt><dd id="result-name"></dd>
-                        <dt>Mã lịch hẹn</dt><dd id="result-id" class="identifier"></dd>
-                        <dt>Trạng thái</dt><dd id="result-status"></dd>
-                        <dt>Số thứ tự</dt><dd id="result-number"></dd>
+                    <dl class="result-grid">
+                        <div class="result-number-block">
+                            <dt>Số thứ tự</dt><dd id="result-number"></dd>
+                        </div>
+                        <div class="result-status-block">
+                            <dt>Trạng thái</dt><dd id="result-status" class="status-badge"></dd>
+                        </div>
+                        <div>
+                            <dt>Người khám</dt><dd id="result-name"></dd>
+                        </div>
+                        <div>
+                            <dt>Mã lịch hẹn</dt><dd id="result-id" class="identifier"></dd>
+                        </div>
                     </dl>
                     <p id="live-status" class="live-status" role="status" data-state="idle">
                         <span class="status-dot" aria-hidden="true"></span>
                         <span id="live-status-text">Đang chuẩn bị cập nhật tự động…</span>
                     </p>
-                    <button id="read-appointment" type="button" class="secondary">Đọc lại lịch hẹn</button>
-                    <button id="cancel-appointment" type="button" class="secondary">Hủy lịch hẹn</button>
+                    <div class="result-actions">
+                        <button id="read-appointment" type="button" class="secondary">Đọc lại lịch hẹn</button>
+                        <button id="cancel-appointment" type="button" class="secondary danger">Hủy lịch hẹn</button>
+                    </div>
                 </div>
             </section>
         </div>
@@ -162,7 +173,7 @@
     <footer class="site-footer">
         <div class="container footer-inner">
             <p><strong>ClinicQueue</strong> <span>· Bản thực hành</span></p>
-            <p>Dữ liệu được đặt lại khi dịch vụ khởi động lại.</p>
+            <p>Dữ liệu lưu trong PostgreSQL.</p>
         </div>
     </footer>
 </body>

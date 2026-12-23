@@ -6,6 +6,8 @@ Cùng tuần này, dữ liệu chuyển từ RAM sang PostgreSQL theo [data-mode
 
 gRPC không phải yêu cầu bắt buộc của đề tài 09. Đây là phần vận dụng theo giáo trình (quyết định ngày 2026-11-17).
 
+> **Từ tuần 6**, NumberingService đã được thay bằng QueueWorker. Các liên kết tới `src/ClinicQueue.NumberingService` và số dòng trong tài liệu này đúng với commit `005c77c`; xem mã bằng `git show 005c77c:src/ClinicQueue.NumberingService/Services/NumberingGrpcService.cs`.
+
 ## Mở tài liệu theo thứ tự
 
 1. GT05 §5.1 (trang 1–7): RPC, client stub/server stub, ba trụ cột của gRPC, `.proto`, API hướng khách và API nội bộ.

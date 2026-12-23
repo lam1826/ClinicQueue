@@ -1,0 +1,37 @@
+Using launch settings from src/ClinicQueue.QueueWorker/Properties/launchSettings.json...
+info: Microsoft.Hosting.Lifetime[0]
+      Application started. Press Ctrl+C to shut down.
+info: Microsoft.Hosting.Lifetime[0]
+      Hosting environment: Development
+info: Microsoft.Hosting.Lifetime[0]
+      Content root path: /home/user/work/cq/src/ClinicQueue.QueueWorker
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      QueueWorker dang nghe clinicqueue.numbering.jobs va clinicqueue.queue.commands (prefetch 1)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 1 cho lich dc52cd2e-20ab-4569-a378-0d5a44636dcb (bac si 1, ngay 11/11/2026)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 2 cho lich c300ab4e-80ae-41f4-bf1d-65e9b3557299 (bac si 1, ngay 11/11/2026)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Lich ecdc6596-6a14-4587-9c74-57f1c449a31b da huy; khong cap so (P04)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 3 cho lich 90084a78-d10e-48d4-9295-d2854f92e3a0 (bac si 1, ngay 11/11/2026)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Lich dc52cd2e-20ab-4569-a378-0d5a44636dcb da co so 1 (Queued); bo qua job lap
+fail: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Loai bo message khong hop le tren clinicqueue.numbering.jobs (MessageId e808cc74-de7e-4512-abe5-f8860f6b39e2): { day-khong-phai-json
+fail: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Loai bo message khong hop le tren clinicqueue.numbering.jobs (MessageId afe9c768-7683-4d7d-90da-09441b94057a): {"jobId":"e45cf6f7-3f01-4a26-b272-4cc1999d2ced"}
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 1 cho lich 9346a812-580c-4147-806a-cb28a7d73c07 (bac si 2, ngay 11/11/2026)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Goi luot bac si 1 ngay 11/11/2026: xong so -, goi so 1, con 2 nguoi cho
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Goi luot bac si 1 ngay 11/11/2026: xong so 1, goi so 3, con 0 nguoi cho
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Lenh goi luot aa26c087-24c9-43a5-a957-401f5142eae1 da xu ly truoc do; bo qua
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Goi luot bac si 1 ngay 11/11/2026: xong so 3, goi so -, con 0 nguoi cho
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 4 cho lich 40ee720e-d7a3-4be5-bf7a-4da69daf0db9 (bac si 1, ngay 11/11/2026)
+info: ClinicQueue.QueueWorker.QueueConsumerService[0]
+      Cap so 2 cho lich 242ebee3-882d-425b-b17d-6f6a354a0130 (bac si 2, ngay 11/11/2026)

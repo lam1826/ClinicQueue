@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/ClinicQueue.AppointmentApi/ClinicQueue.AppointmentApi.csproj" />
     <Project Path="src/ClinicQueue.Client/ClinicQueue.Client.csproj" />
-    <Project Path="src/ClinicQueue.NumberingService/ClinicQueue.NumberingService.csproj" />
+    <Project Path="src/ClinicQueue.Contracts/ClinicQueue.Contracts.csproj" />
+    <Project Path="src/ClinicQueue.QueueWorker/ClinicQueue.QueueWorker.csproj" />
   </Folder>
 </Solution>

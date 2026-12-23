@@ -1,6 +1,4 @@
-using ClinicQueue.Numbering.Grpc;
-using Grpc.Core;
-using Grpc.Net.Client;
+using ClinicQueue.Contracts;
 using Microsoft.AspNetCore.SignalR;
 using Npgsql;
 
@@ -32,15 +30,12 @@ var connectionString = builder.Configuration.GetConnectionString("ClinicQueue")
 builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
 builder.Services.AddSingleton<ClinicStore>();
 
-// Tuần 5 (GT05 §5.3.2): kênh gRPC nội bộ tới NumberingService. Địa chỉ lấy từ cấu hình
-// thay vì ghi cứng như Listing 5.7. Kênh tạo một lần, dùng lại cho mọi yêu cầu (GT05 §5.2.4).
-var numberingAddress = builder.Configuration["Numbering:GrpcAddress"]
-    ?? throw new InvalidOperationException("Thieu cau hinh Numbering:GrpcAddress.");
-var numberingDeadline = TimeSpan.FromSeconds(
-    builder.Configuration.GetValue("Numbering:DeadlineSeconds", 3.0));
-builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(numberingAddress));
-builder.Services.AddSingleton(provider =>
-    new QueueNumbering.QueueNumberingClient(provider.GetRequiredService<GrpcChannel>()));
+// Tuần 6 (GT06 §6.3): thay lời gọi gRPC đồng bộ tới NumberingService bằng job RabbitMQ.
+// API chỉ tiếp nhận và gửi lệnh; QueueWorker cấp số và gọi lượt. Cấu hình ở mục "RabbitMq".
+builder.Services.Configure<RabbitMqSettings>(builder.Configuration.GetSection(RabbitMqSettings.SectionName));
+builder.Services.AddSingleton<RabbitMqPublisher>();
+builder.Services.AddHostedService<NumberingOutboxRelay>();
+var publishTimeout = TimeSpan.FromSeconds(builder.Configuration.GetValue("RabbitMq:PublishTimeoutSeconds", 3.0));
 
 builder.Services.AddSingleton<SimpleGraphqlExecutor>();
 
@@ -53,7 +48,8 @@ app.MapGet("/", () => Results.Ok(new
     service = "ClinicQueue.AppointmentApi",
     status = "running",
     graphqlEndpoint = "/graphql",
-    numberingService = numberingAddress
+    numberingQueue = QueueNames.NumberingJobs,
+    commandQueue = QueueNames.QueueCommands
 }));
 
 // keyword là query tùy chọn; thiếu/rỗng vẫn trả toàn bộ danh sách.
@@ -81,13 +77,14 @@ app.MapGet("/doctors/{id:int}/slots", async (int id, ClinicStore store, Cancella
     return Results.Ok(await store.GetOpenSlotsAsync(id, ct));
 });
 
-// REST ở biên, gRPC ở trong (GT05 §5.3): trình duyệt gửi JSON tới đây; API lưu lịch vào PostgreSQL
-// rồi gọi NumberingService qua gRPC để cấp số, chờ kết quả (đồng bộ) và trả về cho trình duyệt.
+// Tuần 6 (GT06 §6.3, tr. 13): API tiếp nhận rồi trả 202 Accepted ngay, không chờ cấp số.
+// Bước 1 (một giao dịch): giữ chỗ (P01), lưu lịch PendingNumber và ghi job vào outbox.
+// Bước 2: gửi job vào queue bền vững clinicqueue.numbering.jobs. Gửi lỗi (RabbitMQ tắt) vẫn trả 202
+// vì job đã nằm trong outbox; NumberingOutboxRelay sẽ gửi lại khi broker sống lại.
 app.MapPost("/appointments", async (
     CreateAppointmentRequest request,
     ClinicStore store,
-    QueueNumbering.QueueNumberingClient numberingClient,
-    IHubContext<AppointmentHub> hubContext,
+    RabbitMqPublisher publisher,
     ILogger<Program> logger,
     CancellationToken requestAborted) =>
 {
@@ -105,7 +102,6 @@ app.MapPost("/appointments", async (
         return Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."));
     }
 
-    // Bước 1: lưu lịch PendingNumber và giữ chỗ trong một giao dịch (P01).
     var booking = await store.CreateAppointmentAsync(
         request.PatientName.Trim(), request.DoctorId, request.SlotId, requestAborted);
     if (booking.Error is not null)
@@ -113,49 +109,27 @@ app.MapPost("/appointments", async (
         return Results.Json(booking.Error, statusCode: booking.StatusCode);
     }
 
-    var appointment = booking.Value!;
+    var (appointment, jobId) = booking.Value!;
     var location = $"/appointments/{appointment.Id}";
 
-    // Bước 2: gọi gRPC nội bộ. Có deadline (GT05 §5.2.5) và truyền token của yêu cầu HTTP:
-    // trình duyệt bỏ đi thì lời gọi gRPC cũng dừng.
     try
     {
-        var reply = await numberingClient.AssignNumberAsync(
-            new AssignNumberRequest { AppointmentId = appointment.Id.ToString() },
-            deadline: DateTime.UtcNow.Add(numberingDeadline),
-            cancellationToken: requestAborted);
-
-        appointment = appointment with
-        {
-            Status = reply.Status,
-            QueueNumber = reply.QueueNumber,
-            UpdatedAt = reply.UpdatedAt.ToDateTimeOffset().ToOffset(TimeSpan.FromHours(7))
-        };
+        // Không dùng requestAborted: lịch đã lưu, trình duyệt bỏ đi thì vẫn nên gửi job.
+        using var timeout = new CancellationTokenSource(publishTimeout);
+        var job = new AssignNumberJob(jobId, appointment.Id, DateTimeOffset.UtcNow);
+        await publisher.PublishAsync(QueueNames.NumberingJobs, MessageTypes.AssignNumber, jobId, job, timeout.Token);
+        await store.MarkNumberingPublishedAsync(appointment.Id, CancellationToken.None);
     }
-    catch (RpcException exception)
+    catch (Exception exception)
     {
-        // Lịch đã được lưu (bước 1 đã commit) nhưng chưa có số. Không xóa lịch để che lỗi:
-        // trả 503 kèm lịch PendingNumber để người dùng giữ mã và đọc lại sau.
-        // Đây chính là điểm yếu của gọi đồng bộ mà tuần 6 (RabbitMQ) sẽ xử lý.
         logger.LogWarning(
-            "Goi NumberingService that bai cho lich {AppointmentId}: {StatusCode} {Detail}",
-            appointment.Id, exception.StatusCode, exception.Status.Detail);
-
-        return Results.Json(
-            new NumberingFailedError(
-                "NUMBERING_UNAVAILABLE",
-                $"Da luu lich hen nhung chua cap duoc so thu tu (gRPC {exception.StatusCode}). " +
-                "Lich van giu cho o trang thai PendingNumber; hay giu ma lich va doc lai sau.",
-                exception.StatusCode.ToString(),
-                location,
-                appointment),
-            statusCode: StatusCodes.Status503ServiceUnavailable);
+            "Chua gui duoc job cap so cho lich {AppointmentId} ({Error}); job nam trong outbox, se gui lai",
+            appointment.Id, exception.Message);
+        await store.MarkNumberingPublishFailedAsync(appointment.Id, exception.Message, CancellationToken.None);
     }
 
-    // Bước 3: SignalR vẫn đẩy thay đổi tới nhóm của lịch (các tab khác đang theo dõi lịch này).
-    await NotifyStatusChangedAsync(appointment, hubContext);
-
-    return Results.Created(location, appointment);
+    // 202: yêu cầu đã được nhận, kết quả (số thứ tự) có sau. Location là nơi đọc trạng thái (GT06 tr. 13).
+    return Results.Accepted(location, appointment);
 });
 
 app.MapGet("/appointments/{id:guid}", async (Guid id, ClinicStore store, CancellationToken ct) =>
@@ -200,6 +174,57 @@ app.MapGet("/queues/{doctorId:int}", async (int doctorId, string? date, ClinicSt
     }
 
     return Results.Ok(await store.GetQueueAsync(doctor, visitDate, ct));
+});
+
+// Tuần 6, F06: nhân viên/bác sĩ gọi lượt tiếp theo. API không tự đổi lượt mà gửi lệnh vào queue;
+// QueueWorker là nơi duy nhất đổi InService/Completed và lượt đang phục vụ. Trả 202 kèm địa chỉ đọc hàng đợi.
+// Lệnh là thao tác của người dùng nên không đưa vào outbox: gửi lỗi thì trả 503 để người dùng bấm lại.
+// expectedServing (tùy chọn): lượt người bấm đang thấy, là một số hoặc "none"; worker bỏ lệnh nếu lượt đã đổi.
+app.MapPost("/queues/{doctorId:int}/call-next", async (
+    int doctorId, string? date, string? expectedServing, ClinicStore store, RabbitMqPublisher publisher, ILogger<Program> logger, CancellationToken ct) =>
+{
+    if (await store.GetDoctorAsync(doctorId, ct) is null)
+    {
+        return Results.NotFound(new ApiError("DOCTOR_NOT_FOUND", "Khong tim thay bac si."));
+    }
+
+    DateOnly visitDate;
+    if (string.IsNullOrWhiteSpace(date))
+    {
+        visitDate = await store.GetDefaultQueueDateAsync(doctorId, ct);
+    }
+    else if (!DateOnly.TryParseExact(date.Trim(), "yyyy-MM-dd", out visitDate))
+    {
+        return Results.BadRequest(new ApiError("INVALID_DATE", "Tham so date phai co dang yyyy-MM-dd."));
+    }
+
+    var checkServing = !string.IsNullOrWhiteSpace(expectedServing);
+    int? expected = null;
+    if (checkServing && expectedServing != "none")
+    {
+        if (!int.TryParse(expectedServing, out var number) || number <= 0)
+        {
+            return Results.BadRequest(new ApiError("INVALID_EXPECTED_SERVING", "Tham so expectedServing phai la so duong hoac none."));
+        }
+        expected = number;
+    }
+
+    var command = new CallNextCommand(Guid.NewGuid(), doctorId, visitDate, DateTimeOffset.UtcNow, checkServing, expected);
+    try
+    {
+        using var timeout = new CancellationTokenSource(publishTimeout);
+        await publisher.PublishAsync(QueueNames.QueueCommands, MessageTypes.CallNext, command.CommandId, command, timeout.Token);
+    }
+    catch (Exception exception)
+    {
+        logger.LogWarning("Khong gui duoc lenh goi luot bac si {DoctorId}: {Error}", doctorId, exception.Message);
+        return Results.Json(
+            new ApiError("QUEUE_BROKER_UNAVAILABLE", "Chua gui duoc lenh goi luot (RabbitMQ khong san sang). Hay thu lai."),
+            statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    var queueUrl = $"/queues/{doctorId}?date={visitDate:yyyy-MM-dd}";
+    return Results.Accepted(queueUrl, new CallNextAccepted(command.CommandId, doctorId, visitDate, queueUrl));
 });
 
 // GT04 §4.3.1: một điểm cuối GraphQL duy nhất cho màn hình tổng quan hàng đợi.
@@ -306,21 +331,15 @@ record AppointmentStatusMessage(
     int? QueueNumber,
     DateTimeOffset UpdatedAt);
 
-// 503 khi gọi NumberingService thất bại: vẫn có code/message như ApiError để client cũ đọc được,
-// kèm mã lỗi gRPC, địa chỉ đọc lại và lịch hẹn đã lưu ở trạng thái PendingNumber.
-record NumberingFailedError(
-    string Code,
-    string Message,
-    string GrpcStatus,
-    string Location,
-    AppointmentDto Appointment);
+// 202 của POST /queues/{doctorId}/call-next: lệnh đã vào queue, chưa chắc đã xử lý xong.
+record CallNextAccepted(Guid CommandId, int DoctorId, DateOnly VisitDate, string QueueUrl);
 
 // GET /queues/{doctorId}: hàng đợi của một bác sĩ trong một ngày khám.
 record QueueDto(
     int DoctorId,
     string DoctorName,
     DateOnly VisitDate,
-    int? ServingNumber,   // lượt đang khám; null cho tới khi có chức năng gọi lượt (F06)
+    int? ServingNumber,   // lượt đang khám (F06, QueueWorker cập nhật); null khi chưa gọi ai
     int LastIssuedNumber, // số lớn nhất đã cấp trong ngày (kể cả số của lịch đã hủy)
     int QueuedCount,
     int PendingCount,

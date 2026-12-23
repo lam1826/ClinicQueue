@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tuần 6 (GT06 §6.3, TH06 bước 1): thư viện hợp đồng dùng chung, không phải service.
+       Chỉ chứa tên kênh và kiểu thông điệp; không chứa entity của cơ sở dữ liệu. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
