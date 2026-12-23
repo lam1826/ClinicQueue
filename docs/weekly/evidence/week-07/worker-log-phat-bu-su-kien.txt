@@ -1,0 +1,12 @@
+Ca R1-R3 (2026-12-23). Lan dau worker chay voi Worker__PublishDelayMs=8000; bi giet sau commit, truoc khi phat.
+Chi trich dong noi dung, bo dong "info: ...".
+
+QueueWorker dang nghe clinicqueue.numbering.jobs va clinicqueue.queue.commands (prefetch 1)
+Goi luot bac si 3 ngay 11/11/2026: xong so 1, goi so 2, con 2 nguoi cho
+--- worker bi giet, chay lai ---
+QueueWorker dang nghe clinicqueue.numbering.jobs va clinicqueue.queue.commands (prefetch 1)
+Nhan lai message a1ba74fd-2ac5-487b-bc07-d47d7e670d2b (redelivered) tren clinicqueue.queue.commands
+Lenh goi luot a1ba74fd-2ac5-487b-bc07-d47d7e670d2b da xu ly truoc do; khong goi them, chi phat lai su kien
+Phat su kien appointment.completed (f4caf254-9155-58ea-902c-640c11110a09)
+Phat su kien appointment.called (0cfb3f3b-cf4a-5694-a5be-24159a8b78b2)
+Phat su kien queue.serving-changed (35565243-84cc-5d76-82f7-67a2c17bfb15)

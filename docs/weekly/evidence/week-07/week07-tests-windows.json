@@ -1,0 +1,261 @@
+{
+  "date": "2026-12-23",
+  "environment": "Windows 11, .NET SDK 10.0.403, PostgreSQL 18.6 (cum tam), RabbitMQ 4.4.1 (container Docker tam), @microsoft/signalr 10.0.11",
+  "script": "scripts/verify-week07.mjs",
+  "passed": 30,
+  "total": 30,
+  "runs": [
+    {
+      "mode": "first-run",
+      "passed": 2,
+      "total": 2,
+      "results": [
+        {
+          "id": "N1",
+          "name": "Chưa có NotificationService: worker vẫn cấp số, sự kiện không có queue nhận nên bị bỏ",
+          "expected": "queue sự kiện chưa tồn tại (404); lịch Queued",
+          "actual": "queue: HTTP 404; Queued",
+          "pass": true
+        },
+        {
+          "id": "N2",
+          "name": "Bật NotificationService sau: không nhận được sự kiện cũ, đọc REST vẫn đúng",
+          "expected": "received 0; Queued số 1",
+          "actual": "received 0; Queued số 1",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "main",
+      "passed": 15,
+      "total": 15,
+      "results": [
+        {
+          "id": "E1",
+          "name": "Queue riêng của NotificationService: bền vững, gắn hai mẫu vào topic exchange",
+          "expected": "connected; durable, không exclusive/autoDelete; appointment.*,queue.*",
+          "actual": "connected true; durable true, exclusive false, autoDelete false; appointment.*,queue.*",
+          "pass": true
+        },
+        {
+          "id": "E2",
+          "name": "Bệnh nhân A biết số của mình: vào nhóm rồi GET, không lỡ tin",
+          "expected": "Queued số 1",
+          "actual": "GET: số 1",
+          "pass": true
+        },
+        {
+          "id": "E3",
+          "name": "Màn hình gọi lượt được đẩy tin khi A có số",
+          "expected": "QueueChanged: Queued số 1",
+          "actual": "AppointmentStatusChanged: Queued số 1",
+          "pass": true
+        },
+        {
+          "id": "E4",
+          "name": "Gọi lượt: A được báo đang khám, nhân viên được báo lượt đang phục vụ",
+          "expected": "202; A InService; servingNumber 1",
+          "actual": "202; A InService; servingNumber 1",
+          "pass": true
+        },
+        {
+          "id": "E5",
+          "name": "Bấm lại khi lượt đã đổi (expectedServing cũ): không đổi lượt, không phát sự kiện",
+          "expected": "received +0; serving 1",
+          "actual": "received +0; forwarded +0; duplicates +0; rejected +0; serving 1",
+          "pass": true
+        },
+        {
+          "id": "E6",
+          "name": "Hủy B: API phát appointment.cancelled, cả B và nhân viên nhận được",
+          "expected": "200; Cancelled; Cancelled",
+          "actual": "200; B Cancelled; nhân viên Cancelled",
+          "pass": true
+        },
+        {
+          "id": "E7",
+          "name": "Lệnh gọi lượt bị giao lại: không gọi thêm ai, phát lại đủ sự kiện và bị khử trùng theo EventId",
+          "expected": "lần 1: forwarded +3; lần 2: duplicates +3; serving 3; A Completed một lần, C InService một lần",
+          "actual": "lần 1: received +3; forwarded +3; duplicates +0; rejected +0; lần 2: received +3; forwarded +0; duplicates +3; rejected +0; serving 3; A Completed; C InService",
+          "pass": true
+        },
+        {
+          "id": "E8",
+          "name": "Job cấp số bị giao lại: không cấp số mới, phát lại sự kiện và bị khử trùng",
+          "expected": "duplicates +1; forwarded +0; vẫn số 4",
+          "actual": "received +1; forwarded +0; duplicates +1; rejected +0; D số 4",
+          "pass": true
+        },
+        {
+          "id": "E9",
+          "name": "Sự kiện version 2 có thêm trường priority: subscriber cũ vẫn đọc được",
+          "expected": "forwarded +1; C nhận 1 tin",
+          "actual": "received +1; forwarded +1; duplicates +0; rejected +0; C nhận 1 tin",
+          "pass": true
+        },
+        {
+          "id": "E10",
+          "name": "Cùng EventId phát hai lần: chỉ đẩy một lần",
+          "expected": "forwarded +1; duplicates +1; C nhận 1 tin",
+          "actual": "received +2; forwarded +1; duplicates +1; rejected +0; C nhận 1 tin",
+          "pass": true
+        },
+        {
+          "id": "E11",
+          "name": "Sự kiện hỏng, thiếu trường, kiểu lạ: bị loại, queue không kẹt",
+          "expected": "rejected +3; Ready 0, Unacked 0",
+          "actual": "received +3; forwarded +0; duplicates +0; rejected +3; Ready 0, Unacked 0",
+          "pass": true
+        },
+        {
+          "id": "E12",
+          "name": "Routing key không khớp mẫu nào: RabbitMQ bỏ sự kiện",
+          "expected": "routed false; received +0",
+          "actual": "routed false; received +0; forwarded +0; duplicates +0; rejected +0",
+          "pass": true
+        },
+        {
+          "id": "E13",
+          "name": "Theo dõi bác sĩ 2 không kèm ngày: vẫn được báo khi có lịch mới",
+          "expected": "QueueChanged ngày 2026-11-11",
+          "actual": "ngày 2026-11-11: Queued",
+          "pass": true
+        },
+        {
+          "id": "E14",
+          "name": "Nhóm khác không nhận nhầm: bác sĩ khác, và cùng bác sĩ khác ngày",
+          "expected": "0 tin; 0 tin",
+          "actual": "0 tin; 0 tin",
+          "pass": true
+        },
+        {
+          "id": "E15",
+          "name": "Hub từ chối tham số sai; hub cũ ở AppointmentApi không còn",
+          "expected": "từ chối ×3; 404",
+          "actual": "từ chối, từ chối, từ chối; 404",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "broker-crash",
+      "passed": 2,
+      "total": 2,
+      "results": [
+        {
+          "id": "G4",
+          "name": "RabbitMQ chết sau commit, trước khi phát sự kiện: số đã có trong CSDL nhưng chưa ai được báo",
+          "expected": "Queued; bệnh nhân chưa có tin",
+          "actual": "Queued số 7; không có tin",
+          "pass": true
+        },
+        {
+          "id": "G5",
+          "name": "RabbitMQ chạy lại: worker nhận lại job, không cấp số mới, phát bù sự kiện",
+          "expected": "Queued số 7",
+          "actual": "Queued; CSDL vẫn số 7",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "worker-crash",
+      "passed": 3,
+      "total": 3,
+      "results": [
+        {
+          "id": "R1",
+          "name": "Worker chết sau commit, trước khi phát sự kiện: CSDL đã đổi lượt nhưng chưa ai được báo",
+          "expected": "serving 2; consumers 0; hai bệnh nhân chưa có tin",
+          "actual": "serving 2; consumers 0; không có tin; không có tin",
+          "pass": true
+        },
+        {
+          "id": "R2",
+          "name": "Worker chạy lại, nhận lệnh giao lại và phát bù đủ sự kiện cho cả hai bệnh nhân",
+          "expected": "số 1 Completed; số 2 InService",
+          "actual": "số 1 Completed; số 2 InService",
+          "pass": true
+        },
+        {
+          "id": "R3",
+          "name": "Lệnh giao lại không gọi thêm một lượt",
+          "expected": "serving 2",
+          "actual": "serving 2; 2:InService,3:Queued,4:Queued",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "notification-restart",
+      "passed": 5,
+      "total": 5,
+      "results": [
+        {
+          "id": "F1",
+          "name": "NotificationService tắt: đặt lịch, cấp số, gọi lượt vẫn chạy",
+          "expected": "202 và Queued; 202 và serving 3",
+          "actual": "202 và Queued; 202 và serving 3",
+          "pass": true
+        },
+        {
+          "id": "F2",
+          "name": "Sự kiện nằm chờ trong queue bền vững",
+          "expected": "Ready 4; consumers 0; bệnh nhân chưa có tin",
+          "actual": "Ready 4; consumers 0; không có tin",
+          "pass": true
+        },
+        {
+          "id": "F3",
+          "name": "Bật lại: nhận đủ các sự kiện đã chờ",
+          "expected": "received 4; Ready 0",
+          "actual": "received 4; Ready 0",
+          "pass": true
+        },
+        {
+          "id": "F4",
+          "name": "Trình duyệt tự nối lại, vào lại nhóm và GET: thấy đúng trạng thái đã lỡ",
+          "expected": "InService",
+          "actual": "InService",
+          "pass": true
+        },
+        {
+          "id": "F5",
+          "name": "Sau khi nối lại, tin mới lại được đẩy tới",
+          "expected": "Completed",
+          "actual": "Completed",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "broker-restart",
+      "passed": 3,
+      "total": 3,
+      "results": [
+        {
+          "id": "G1",
+          "name": "RabbitMQ tắt: hủy lịch vẫn được, đọc REST vẫn đúng",
+          "expected": "200 trong 5 giây; Cancelled",
+          "actual": "200 sau 341 ms; Cancelled",
+          "pass": true
+        },
+        {
+          "id": "G2",
+          "name": "Giới hạn đã biết: sự kiện hủy phát lúc RabbitMQ tắt thì mất (chưa có outbox cho sự kiện)",
+          "expected": "nhân viên không nhận tin Cancelled",
+          "actual": "không có tin",
+          "pass": true
+        },
+        {
+          "id": "G3",
+          "name": "RabbitMQ bật lại: worker và NotificationService tự nối lại, sự kiện mới được đẩy",
+          "expected": "Queued",
+          "actual": "Queued",
+          "pass": true
+        }
+      ]
+    }
+  ]
+}

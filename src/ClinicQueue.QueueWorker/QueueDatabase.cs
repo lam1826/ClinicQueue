@@ -107,8 +107,11 @@ public sealed class QueueDatabase(NpgsqlDataSource dataSource)
             remember.Parameters.AddWithValue("id", commandId);
             if (await remember.ExecuteNonQueryAsync(ct) == 0)
             {
+                // Lệnh bị giao lại: không đổi gì nữa, chỉ đọc lại kết quả lần trước để phát lại sự kiện (tuần 7).
+                var earlier = await ReadEarlierResultAsync(
+                    connection, transaction, commandId, doctorId, visitDate, currentServing, ct);
                 await transaction.RollbackAsync(ct);
-                return CallNextOutcome.Skipped(CallNextResult.Duplicate, doctorId, visitDate, currentServing);
+                return earlier;
             }
         }
 
@@ -117,7 +120,7 @@ public sealed class QueueDatabase(NpgsqlDataSource dataSource)
         if (checkServing && currentServing != expectedServing)
         {
             await transaction.RollbackAsync(ct);
-            return CallNextOutcome.Skipped(CallNextResult.Stale, doctorId, visitDate, currentServing);
+            return new CallNextOutcome(CallNextResult.Stale, doctorId, visitDate, null, null, currentServing, 0);
         }
 
         // Bước 1: kết thúc lượt đang khám (nếu có).
@@ -179,20 +182,55 @@ public sealed class QueueDatabase(NpgsqlDataSource dataSource)
             await serving.ExecuteNonQueryAsync(ct);
         }
 
-        int remaining;
-        await using (var count = new NpgsqlCommand(
-            """
-            SELECT count(*) FROM appointments
-            WHERE doctor_id = @doctorId AND visit_date = @visitDate AND status = 'Queued'
-            """, connection, transaction))
-        {
-            count.Parameters.AddWithValue("doctorId", doctorId);
-            count.Parameters.AddWithValue("visitDate", visitDate);
-            remaining = (int)(long)(await count.ExecuteScalarAsync(ct))!;
-        }
+        var remaining = await CountQueuedAsync(connection, transaction, doctorId, visitDate, ct);
 
         await transaction.CommitAsync(ct);
         return new CallNextOutcome(CallNextResult.Done, doctorId, visitDate, completed, called, called?.QueueNumber, remaining);
+    }
+
+    // Tuần 7: dựng lại kết quả của một lệnh đã xử lý, dùng khi worker chết sau commit mà chưa phát xong sự kiện.
+    // Không cần bảng mới: trong PostgreSQL, now() đứng yên suốt một giao dịch, nên lịch do chính lệnh đó đổi có
+    // updated_at bằng đúng processed_at của lệnh. Lịch đã bị lệnh sau đổi tiếp thì không khớp nữa và được bỏ qua,
+    // vì lệnh sau tự phát sự kiện của nó.
+    private static async Task<CallNextOutcome> ReadEarlierResultAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction,
+        Guid commandId, int doctorId, DateOnly visitDate, int? currentServing, CancellationToken ct)
+    {
+        QueueTurn? completed = null, called = null;
+        await using (var select = new NpgsqlCommand(
+            """
+            SELECT a.id, a.queue_number, a.status, a.updated_at
+            FROM processed_commands c
+            JOIN appointments a ON a.updated_at = c.processed_at
+            WHERE c.command_id = @id AND a.doctor_id = @doctorId AND a.visit_date = @visitDate
+              AND a.status IN ('InService', 'Completed')
+            """, connection, transaction))
+        {
+            select.Parameters.AddWithValue("id", commandId);
+            select.Parameters.AddWithValue("doctorId", doctorId);
+            select.Parameters.AddWithValue("visitDate", visitDate);
+            await using var reader = await select.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var turn = new QueueTurn(reader.GetGuid(0), reader.GetInt32(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3));
+                if (turn.Status == "Completed") completed = turn;
+                else called = turn;
+            }
+        }
+
+        var remaining = await CountQueuedAsync(connection, transaction, doctorId, visitDate, ct);
+        return new CallNextOutcome(CallNextResult.Duplicate, doctorId, visitDate, completed, called, currentServing, remaining);
+    }
+
+    private static async Task<int> CountQueuedAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, int doctorId, DateOnly visitDate, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM appointments WHERE doctor_id = @d AND visit_date = @v AND status = 'Queued'",
+            connection, transaction);
+        command.Parameters.AddWithValue("d", doctorId);
+        command.Parameters.AddWithValue("v", visitDate);
+        return (int)(long)(await command.ExecuteScalarAsync(ct))!;
     }
 
     private static async Task<bool> AnyQueuedAsync(
@@ -233,8 +271,4 @@ public sealed record CallNextOutcome(
     QueueTurn? Completed,
     QueueTurn? Called,
     int? ServingNumber,
-    int RemainingQueued)
-{
-    public static CallNextOutcome Skipped(CallNextResult result, int doctorId, DateOnly visitDate, int? serving) =>
-        new(result, doctorId, visitDate, null, null, serving, 0);
-}
+    int RemainingQueued);

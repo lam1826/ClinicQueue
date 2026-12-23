@@ -1,13 +1,10 @@
 using ClinicQueue.Contracts;
-using Microsoft.AspNetCore.SignalR;
 using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Cho phép Web client (origin khác cổng) gọi REST và kết nối SignalR.
-// Tuần 3: trình duyệt gửi bước negotiate kèm cookie (withCredentials mặc định true)
-// và hai header riêng của SignalR, nên CORS phải cho phép credentials và các header này.
-// DELETE dùng cho kiểu truyền Long Polling khi dọn kết nối (tài liệu SignalR security).
+// Cho phép Web client (origin khác cổng) gọi REST và GraphQL.
+// Tuần 7: hub SignalR đã chuyển sang NotificationService, nên API không còn cần credentials và header SignalR.
 var webOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
     ?? throw new InvalidOperationException("Thieu cau hinh Cors:AllowedOrigins.");
 builder.Services.AddCors(options =>
@@ -15,13 +12,9 @@ builder.Services.AddCors(options =>
     options.AddPolicy("WebClient", policy => policy
         .WithOrigins(webOrigins)
         .WithMethods("GET", "POST", "DELETE")
-        .WithHeaders("Content-Type", "X-Requested-With", "X-SignalR-User-Agent")
-        .WithExposedHeaders("Location")
-        .AllowCredentials());
+        .WithHeaders("Content-Type")
+        .WithExposedHeaders("Location"));
 });
-
-// GT03 §3.2.1 bước 1: đăng ký dịch vụ SignalR vào container DI.
-builder.Services.AddSignalR();
 
 // Tuần 5: dữ liệu chuyển từ RAM sang PostgreSQL. Chuỗi kết nối không chứa mật khẩu;
 // Npgsql đọc mật khẩu từ biến môi trường PGPASSWORD (hoặc tệp pgpass), không ghi vào Git.
@@ -49,7 +42,8 @@ app.MapGet("/", () => Results.Ok(new
     status = "running",
     graphqlEndpoint = "/graphql",
     numberingQueue = QueueNames.NumberingJobs,
-    commandQueue = QueueNames.QueueCommands
+    commandQueue = QueueNames.QueueCommands,
+    eventExchange = EventExchanges.Events
 }));
 
 // keyword là query tùy chọn; thiếu/rỗng vẫn trả toàn bộ danh sách.
@@ -141,8 +135,10 @@ app.MapGet("/appointments/{id:guid}", async (Guid id, ClinicStore store, Cancell
 });
 
 // Tuần 5: hủy lịch theo P03. Trả 200 kèm lịch đã hủy để client hiển thị ngay trạng thái mới.
+// Tuần 7: hủy là việc đồng bộ của API, nên chính API phát sự kiện appointment.cancelled sau khi commit.
+// Phát lỗi chỉ ghi log: lịch đã hủy trong CSDL, client khác thấy đúng ở lần GET kế tiếp.
 app.MapDelete("/appointments/{id:guid}", async (
-    Guid id, ClinicStore store, IHubContext<AppointmentHub> hubContext, CancellationToken ct) =>
+    Guid id, ClinicStore store, RabbitMqPublisher publisher, ILogger<Program> logger, CancellationToken ct) =>
 {
     var result = await store.CancelAppointmentAsync(id, ct);
     if (result.Error is not null)
@@ -150,8 +146,22 @@ app.MapDelete("/appointments/{id:guid}", async (
         return Results.Json(result.Error, statusCode: result.StatusCode);
     }
 
-    await NotifyStatusChangedAsync(result.Value!, hubContext);
-    return Results.Ok(result.Value);
+    var cancelled = result.Value!;
+    var evt = AppointmentStatusChangedEvent.Create(
+        cancelled.Id, cancelled.DoctorId, cancelled.VisitDate, cancelled.Status, cancelled.QueueNumber, cancelled.UpdatedAt);
+    try
+    {
+        // Không dùng ct: lịch đã hủy, trình duyệt bỏ đi thì vẫn nên phát sự kiện.
+        using var timeout = new CancellationTokenSource(publishTimeout);
+        await publisher.PublishEventAsync(
+            EventRoutingKeys.AppointmentCancelled, evt.EventType, evt.EventId, evt, timeout.Token);
+    }
+    catch (Exception exception)
+    {
+        logger.LogWarning("Da huy lich {AppointmentId} nhung chua phat duoc su kien: {Error}", id, exception.Message);
+    }
+
+    return Results.Ok(cancelled);
 });
 
 // Tuần 5: hàng đợi hiện tại của một bác sĩ (T09 §3). date dạng yyyy-MM-dd, tùy chọn.
@@ -238,66 +248,7 @@ app.MapPost("/graphql", async (GraphqlRequest request, SimpleGraphqlExecutor exe
         : Results.Ok(response);
 });
 
-// GT03 §3.2.1 bước 2: ánh xạ hub vào một tuyến. Đặt sau UseCors để hub dùng chính sách WebClient.
-app.MapHub<AppointmentHub>("/hubs/appointments");
-
 app.Run();
-
-// Cầu nối giữa dữ liệu và kênh thời gian thực (vai trò của UpdateStatusAsync trong GT03 §3.3.1):
-// chỉ gửi tới nhóm của đúng lịch hẹn, không gửi Clients.All.
-static Task NotifyStatusChangedAsync(AppointmentDto appointment, IHubContext<AppointmentHub> hubContext)
-{
-    var message = new AppointmentStatusMessage(
-        appointment.Id,
-        appointment.Status,
-        appointment.QueueNumber,
-        appointment.UpdatedAt);
-
-    return hubContext.Clients
-        .Group(AppointmentGroups.ForAppointment(appointment.Id))
-        .SendAsync(AppointmentEvents.StatusChanged, message);
-}
-
-// Hub chỉ quản lý việc client đăng ký theo dõi; nghiệp vụ đặt lịch nằm ở REST (GT03 §3.3.1).
-sealed class AppointmentHub(ILogger<AppointmentHub> logger) : Hub
-{
-    // Tham số Guid: mã sai định dạng bị từ chối ngay, mã hợp lệ luôn được chuẩn hóa
-    // nên tên nhóm khớp với tên nhóm phía gửi.
-    public async Task WatchAppointment(Guid appointmentId)
-    {
-        await Groups.AddToGroupAsync(Context.ConnectionId, AppointmentGroups.ForAppointment(appointmentId));
-        logger.LogInformation(
-            "Ket noi {ConnectionId} theo doi lich {AppointmentId}",
-            Context.ConnectionId[..8], appointmentId);
-    }
-
-    // GT03 §3.2.5: vòng đời kết nối phía máy chủ; ở đây chỉ ghi nhật ký.
-    public override Task OnConnectedAsync()
-    {
-        logger.LogInformation("Ket noi SignalR moi {ConnectionId}", Context.ConnectionId[..8]);
-        return base.OnConnectedAsync();
-    }
-
-    public override Task OnDisconnectedAsync(Exception? exception)
-    {
-        logger.LogInformation(
-            "Ngat ket noi SignalR {ConnectionId} (loi: {Error})",
-            Context.ConnectionId[..8], exception?.Message ?? "khong");
-        return base.OnDisconnectedAsync(exception);
-    }
-}
-
-// Tạo tên nhóm ở một chỗ để phía tham gia nhóm và phía gửi không bao giờ lệch nhau.
-static class AppointmentGroups
-{
-    public static string ForAppointment(Guid appointmentId) => $"appointment:{appointmentId}";
-}
-
-// Tên sự kiện phải khớp chính xác với tên client đăng ký bằng connection.on(...) (GT03 §3.2.2).
-static class AppointmentEvents
-{
-    public const string StatusChanged = "AppointmentStatusChanged";
-}
 
 static class AppointmentStatuses
 {
@@ -322,13 +273,6 @@ record AppointmentDto(
     string Status,
     int? QueueNumber,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
-
-// Bản tin SignalR chỉ chứa dữ liệu tối thiểu để client cập nhật giao diện.
-record AppointmentStatusMessage(
-    Guid AppointmentId,
-    string Status,
-    int? QueueNumber,
     DateTimeOffset UpdatedAt);
 
 // 202 của POST /queues/{doctorId}/call-next: lệnh đã vào queue, chưa chắc đã xử lý xong.

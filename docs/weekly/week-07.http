@@ -1,0 +1,37 @@
+### Tuần 7 — NotificationService (cổng 5102) và sự kiện
+### Bản tin SignalR không xem được bằng tệp .http; dùng trình duyệt hoặc scripts/verify-week07.mjs.
+### Các request dưới đây tạo thay đổi rồi xem số liệu của subscriber.
+@api = http://localhost:5100
+@notify = http://localhost:5102
+
+### 1. Trạng thái subscriber: connected, received, forwarded, duplicates, rejected
+GET {{notify}}/
+
+### 2. Bước negotiate của SignalR: 200 kèm connectionToken
+POST {{notify}}/hubs/queue/negotiate?negotiateVersion=1
+
+### 3. Đặt lịch: worker cấp số rồi phát appointment.numbered
+# @name book
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan A", "doctorId": 3, "slotId": 4 }
+
+### 4. Gọi lượt: worker phát appointment.called và queue.serving-changed
+POST {{api}}/queues/3/call-next?date=2026-11-11
+
+### 5. Xem lại số liệu sau khoảng 1 giây: received và forwarded tăng 3 (tăng 4 nếu lúc gọi đã có người đang khám)
+GET {{notify}}/
+
+### 6. Đặt thêm một lịch để hủy
+# @name book2
+POST {{api}}/appointments
+Content-Type: application/json
+
+{ "patientName": "Benh nhan B", "doctorId": 3, "slotId": 4 }
+
+### 7. Hủy lịch: chính API phát appointment.cancelled
+DELETE {{api}}{{book2.response.headers.Location}}
+
+### 8. Hub cũ của AppointmentApi không còn: 404
+POST {{api}}/hubs/appointments/negotiate?negotiateVersion=1

@@ -47,9 +47,16 @@ async function mgmt(method, url, body) {
     return res.ok ? res.json() : { error: res.status };
 }
 async function queueDepth(name) {
-    // Số liệu của API quản trị cập nhật theo chu kỳ vài giây; đọc vài lần cho ổn định.
+    // Số liệu của API quản trị cập nhật theo chu kỳ vài giây.
     const q = await mgmt("GET", `/queues/%2F/${name}`);
     return { ready: q.messages_ready ?? 0, unacked: q.messages_unacknowledged ?? 0, consumers: q.consumers ?? 0 };
+}
+// Đọc lặp tới khi đạt điều kiện (tối đa 20 giây) thay vì chờ cố định 6 giây.
+async function waitDepth(name, predicate, ms = 20000) {
+    const until = Date.now() + ms;
+    let depth = await queueDepth(name);
+    while (!predicate(depth) && Date.now() < until) { await sleep(1000); depth = await queueDepth(name); }
+    return depth;
 }
 async function publishRaw(queue, payload, messageId) {
     const r = await mgmt("POST", "/exchanges/%2F/amq.default/publish", {
@@ -87,12 +94,11 @@ if (mode === "worker-off") {
         a.status === 202 && a.location === `/appointments/${a.data.id}` && a.data.status === "PendingNumber" && a.ms < 3000);
     const b = await book("Benh nhan B", 1, 1);
     const c = await book("Benh nhan C", 1, 1);
-    await sleep(6000); // đợi API quản trị cập nhật số liệu
-    const depth = await queueDepth(JOBS);
+    const depth = await waitDepth(JOBS, d => d.ready === 3 && d.consumers === 0);
     check("Q3", "Job nằm chờ trong queue bền vững (Ready)", "Ready 3; consumers 0",
         `Ready ${depth.ready}; Unacked ${depth.unacked}; consumers ${depth.consumers}`, depth.ready === 3 && depth.consumers === 0);
     const reread = await call("GET", a.location);
-    check("Q4", "Đọc lại sau 6 giây: vẫn PendingNumber (không ai xử lý)", "200 PendingNumber", brief(reread),
+    check("Q4", "Đọc lại sau khi job đã nằm trong queue: vẫn PendingNumber (không ai xử lý)", "200 PendingNumber", brief(reread),
         reread.status === 200 && reread.data.status === "PendingNumber" && reread.data.queueNumber === null);
 
     // Hủy lịch C khi job của nó còn trong queue: khi worker bật, job này phải bị bỏ qua (P04).
@@ -130,8 +136,7 @@ if (mode === "main") {
     const routed2 = await publishRaw(JOBS, { jobId: crypto.randomUUID() });
     const e = await book("Benh nhan E", 2, 3);
     const eDone = await waitFor(e.location, x => x.status === "Queued", 5000);
-    await sleep(6000);
-    const depth = await queueDepth(JOBS);
+    const depth = await waitDepth(JOBS, d => d.ready === 0 && d.unacked === 0);
     check("M5", "Message hỏng bị loại (NACK requeue=false), job sau vẫn chạy", "2 message hỏng đã vào queue; E Queued số 1; Ready 0, Unacked 0",
         `routed ${routed1},${routed2}; ${brief(eDone)}; Ready ${depth.ready}, Unacked ${depth.unacked}`,
         routed1 && routed2 && eDone.data?.queueNumber === 1 && depth.ready === 0 && depth.unacked === 0);

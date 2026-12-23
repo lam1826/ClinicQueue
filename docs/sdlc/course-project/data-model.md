@@ -17,6 +17,11 @@ Căn cứ: đề T09 §3 (dữ liệu tối thiểu: bệnh nhân, bác sĩ/phò
 - Lệnh gọi lượt mang theo lượt người bấm đang thấy (`expectedServing`); lượt đã đổi thì worker bỏ lệnh (2026-12-15).
 - Slot 4 (bác sĩ 3, 10 chỗ) thêm vào dữ liệu mẫu để thử nhiều worker và gọi lượt nhiều lần.
 
+## Bổ sung tuần 7 (2026-12-23)
+
+- Không thêm bảng, không có tệp SQL mới.
+- Khi lệnh gọi lượt bị giao lại, worker tìm lại hai lịch mà lệnh đó đã đổi bằng điều kiện `appointments.updated_at = processed_commands.processed_at`: `now()` không đổi trong một giao dịch PostgreSQL nên hai cột có cùng giá trị. Vì vậy cả hai cột phải tiếp tục được ghi bằng `now()` trong cùng giao dịch.
+
 ## Mô hình trạng thái (đã chốt)
 
 ```mermaid

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using Npgsql;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
+using RabbitMQ.Client.Exceptions;
 
 namespace ClinicQueue.QueueWorker;
 
@@ -10,6 +11,9 @@ namespace ClinicQueue.QueueWorker;
 // Thứ tự cho mỗi message: đọc JSON -> xử lý trong giao dịch PostgreSQL -> commit -> ACK.
 // ACK sau commit nghĩa là worker chết giữa chừng thì RabbitMQ giao lại message (at-least-once);
 // QueueDatabase xử lý idempotent nên giao lại không tạo số thứ hai hay gọi thêm lượt.
+// Tuần 7 (GT07 tr. 16–18): thêm một bước giữa commit và ACK là phát SỰ KIỆN lên topic exchange clinicqueue.events.
+// Thứ tự commit -> phát -> ACK: worker chết trước ACK thì message được giao lại, worker thấy việc đã làm xong
+// và PHÁT LẠI sự kiện, không bỏ qua chỉ vì số hay lượt đã có.
 public sealed class QueueConsumerService(
     IOptions<RabbitMqSettings> rabbitOptions,
     IOptions<WorkerSettings> workerOptions,
@@ -19,7 +23,12 @@ public sealed class QueueConsumerService(
     private readonly RabbitMqSettings rabbit = rabbitOptions.Value;
     private readonly WorkerSettings settings = workerOptions.Value;
     private IConnection? connection;
+    private IConnection? eventConnection;
     private IChannel? channel;
+    private IChannel? eventChannel;
+    // Không publish đồng thời trên một channel: sau khi nối lại RabbitMQ, lần xử lý cũ có thể còn chạy
+    // song song với message vừa được giao lại.
+    private readonly SemaphoreSlim publishGate = new(1, 1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -37,6 +46,7 @@ public sealed class QueueConsumerService(
             {
                 logger.LogWarning("Chua ket noi duoc RabbitMQ {Host}:{Port} ({Error}); thu lai sau {Seconds} giay",
                     rabbit.HostName, rabbit.Port, exception.Message, delay.TotalSeconds);
+                await CloseAsync(); // lỗi ở bước khai báo thì kết nối đã mở; đóng lại trước khi thử tiếp
                 await Task.Delay(delay, stoppingToken);
                 delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
             }
@@ -72,6 +82,16 @@ public sealed class QueueConsumerService(
                 arguments: null, cancellationToken: ct);
         }
 
+        // Phát sự kiện trên KẾT NỐI RIÊNG. Nếu dùng chung kết nối với consumer mà RabbitMQ chết đột ngột: thư viện đợi
+        // hàm xử lý chạy xong mới báo đóng channel phát, còn hàm xử lý lại đang đợi xác nhận trên chính channel đó,
+        // nên worker treo mãi (gặp khi kiểm thử, ca G4–G5). Kết nối riêng thì lần phát lỗi ngay và message được giao lại.
+        eventConnection = await factory.CreateConnectionAsync("ClinicQueue.QueueWorker (su kien)", ct);
+        // Publisher confirm: chỉ ACK message khi broker đã nhận sự kiện.
+        eventChannel = await eventConnection.CreateChannelAsync(
+            new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true), ct);
+        await eventChannel.ExchangeDeclareAsync(EventExchanges.Events, ExchangeType.Topic, durable: true,
+            autoDelete: false, arguments: null, cancellationToken: ct);
+
         // prefetch: số message chưa ACK tối đa cho mỗi consumer trên channel này.
         await channel.BasicQosAsync(prefetchSize: 0, prefetchCount: settings.PrefetchCount, global: false, ct);
 
@@ -89,7 +109,7 @@ public sealed class QueueConsumerService(
             QueueNames.NumberingJobs, QueueNames.QueueCommands, settings.PrefetchCount);
     }
 
-    // Khung xử lý chung cho mọi message: giải mã, kiểm tra, xử lý, rồi ACK/NACK đúng một lần.
+    // Khung xử lý chung cho mọi message: giải mã, kiểm tra, xử lý (gồm phát sự kiện), rồi ACK/NACK đúng một lần.
     private async Task HandleAsync<T>(
         BasicDeliverEventArgs delivery,
         string queue,
@@ -133,11 +153,19 @@ public sealed class QueueConsumerService(
         }
         catch (Exception exception) when (IsTransient(exception))
         {
-            // Lỗi tạm thời (PostgreSQL tắt...): chờ rồi đưa message về queue để thử lại sau.
+            // Lỗi tạm thời (PostgreSQL tắt, chưa phát được sự kiện...): chờ rồi đưa message về queue để thử lại sau.
             logger.LogWarning("Loi tam thoi khi xu ly {MessageId}: {Error}. Requeue sau {Seconds} giay",
                 delivery.BasicProperties.MessageId, exception.Message, settings.TransientRetryDelaySeconds);
             await Task.Delay(TimeSpan.FromSeconds(settings.TransientRetryDelaySeconds), ct);
-            await activeChannel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, ct);
+            try
+            {
+                await activeChannel.BasicNackAsync(delivery.DeliveryTag, multiple: false, requeue: true, ct);
+            }
+            catch (RabbitMQClientException nackError)
+            {
+                // Mất kết nối RabbitMQ: message chưa ACK tự quay về queue, không cần NACK nữa.
+                logger.LogWarning("Khong NACK duoc ({Error}); broker se tu giao lai message", nackError.Message);
+            }
         }
         catch (Exception exception)
         {
@@ -157,6 +185,8 @@ public sealed class QueueConsumerService(
         NpgsqlException npgsql => npgsql.IsTransient || npgsql.InnerException is System.Net.Sockets.SocketException,
         TimeoutException => true,
         System.Net.Sockets.SocketException => true,
+        // Tuần 7: đã commit nhưng chưa phát/ACK được (broker mất kết nối, không xác nhận) thì phải giữ message lại.
+        RabbitMQClientException or IOException => true,
         _ => false
     };
 
@@ -168,10 +198,16 @@ public sealed class QueueConsumerService(
             case NumberingResult.Assigned:
                 logger.LogInformation("Cap so {Number} cho lich {AppointmentId} (bac si {DoctorId}, ngay {VisitDate})",
                     outcome.QueueNumber, outcome.AppointmentId, outcome.DoctorId, outcome.VisitDate);
+                await PublishStatusAsync(outcome.AppointmentId, outcome.DoctorId, outcome.VisitDate,
+                    outcome.Status, outcome.QueueNumber, outcome.UpdatedAt, ct);
                 break;
             case NumberingResult.AlreadyNumbered:
-                logger.LogInformation("Lich {AppointmentId} da co so {Number} ({Status}); bo qua job lap",
+                // Lần trước có thể đã commit mà chưa kịp phát sự kiện: phát lại trạng thái hiện tại.
+                // EventId tất định nên NotificationService nhận ra nếu đây là bản trùng.
+                logger.LogInformation("Lich {AppointmentId} da co so {Number} ({Status}); khong cap lai, chi phat lai su kien",
                     outcome.AppointmentId, outcome.QueueNumber, outcome.Status);
+                await PublishStatusAsync(outcome.AppointmentId, outcome.DoctorId, outcome.VisitDate,
+                    outcome.Status, outcome.QueueNumber, outcome.UpdatedAt, ct);
                 break;
             case NumberingResult.Cancelled:
                 logger.LogInformation("Lich {AppointmentId} da huy; khong cap so (P04)", outcome.AppointmentId);
@@ -186,39 +222,98 @@ public sealed class QueueConsumerService(
     {
         var outcome = await database.CallNextAsync(
             command.CommandId, command.DoctorId, command.VisitDate, command.CheckServing, command.ExpectedServing, ct);
-        if (outcome.Result == CallNextResult.Duplicate)
-        {
-            logger.LogInformation("Lenh goi luot {CommandId} da xu ly truoc do; bo qua", command.CommandId);
-            return;
-        }
         if (outcome.Result == CallNextResult.Stale)
         {
             logger.LogInformation("Lenh goi luot {CommandId} da cu: nguoi bam thay luot {Expected}, hien la {Serving}; bo qua",
                 command.CommandId, command.ExpectedServing?.ToString() ?? "-", outcome.ServingNumber?.ToString() ?? "-");
             return;
         }
+        if (outcome.Result == CallNextResult.Duplicate)
+        {
+            // Lệnh bị giao lại: không gọi thêm lượt, chỉ phát lại đủ các sự kiện của lần trước. Nếu chỉ phát lại
+            // lượt đang phục vụ thì màn hình nhân viên đúng nhưng bệnh nhân vừa được gọi không bao giờ hay biết.
+            logger.LogInformation("Lenh goi luot {CommandId} da xu ly truoc do; khong goi them, chi phat lai su kien",
+                command.CommandId);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Goi luot bac si {DoctorId} ngay {VisitDate}: xong so {Completed}, goi so {Called}, con {Remaining} nguoi cho",
+                outcome.DoctorId, outcome.VisitDate,
+                outcome.Completed?.QueueNumber.ToString() ?? "-",
+                outcome.Called?.QueueNumber.ToString() ?? "-",
+                outcome.RemainingQueued);
+        }
 
-        logger.LogInformation(
-            "Goi luot bac si {DoctorId} ngay {VisitDate}: xong so {Completed}, goi so {Called}, con {Remaining} nguoi cho",
-            outcome.DoctorId, outcome.VisitDate,
-            outcome.Completed?.QueueNumber.ToString() ?? "-",
-            outcome.Called?.QueueNumber.ToString() ?? "-",
-            outcome.RemainingQueued);
+        foreach (var turn in new[] { outcome.Completed, outcome.Called })
+        {
+            if (turn is null) continue;
+            await PublishStatusAsync(turn.AppointmentId, outcome.DoctorId, outcome.VisitDate,
+                turn.Status, turn.QueueNumber, turn.UpdatedAt, ct);
+        }
+        var serving = QueueServingChangedEvent.Create(
+            command.CommandId, outcome.DoctorId, outcome.VisitDate, outcome.ServingNumber, outcome.RemainingQueued);
+        await PublishEventAsync(EventRoutingKeys.QueueServingChanged, serving.EventId, serving.EventType, serving, ct);
+    }
+
+    private Task PublishStatusAsync(
+        Guid appointmentId, int doctorId, DateOnly visitDate, string status, int? number, DateTimeOffset updatedAt, CancellationToken ct)
+    {
+        var evt = AppointmentStatusChangedEvent.Create(appointmentId, doctorId, visitDate, status, number, updatedAt);
+        return PublishEventAsync(EventRoutingKeys.ForStatus(status), evt.EventId, evt.EventType, evt, ct);
+    }
+
+    // GT07 tr. 9, 17: phát lên topic exchange, persistent, MessageId = EventId, Type = EventType.
+    // mandatory: false như giáo trình: chưa có queue nào gắn vào exchange thì sự kiện bị bỏ, không phải lỗi của
+    // worker. Vì vậy NotificationService phải tạo queue và binding TRƯỚC khi có sự kiện đầu tiên.
+    private async Task PublishEventAsync<T>(string routingKey, Guid eventId, string eventType, T evt, CancellationToken ct)
+    {
+        if (settings.PublishDelayMs > 0)
+        {
+            await Task.Delay(settings.PublishDelayMs, ct);
+        }
+
+        await publishGate.WaitAsync(ct);
+        try
+        {
+            var properties = new BasicProperties
+            {
+                Persistent = true,
+                MessageId = eventId.ToString(),
+                Type = eventType,
+                ContentType = ContractJson.ContentType,
+                Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            };
+            await eventChannel!.BasicPublishAsync(EventExchanges.Events, routingKey, mandatory: false,
+                properties, ContractJson.Serialize(evt), ct);
+            logger.LogInformation("Phat su kien {RoutingKey} ({EventId})", routingKey, eventId);
+        }
+        finally
+        {
+            publishGate.Release();
+        }
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        // GT08 tr. 12: dừng êm. Đóng channel trước: message chưa ACK được trả về queue.
+        // GT08 tr. 12: dừng êm. Đóng kết nối thì message chưa ACK được trả về queue.
         await base.StopAsync(cancellationToken);
+        await CloseAsync();
+        logger.LogInformation("QueueWorker da dung");
+    }
+
+    private async Task CloseAsync()
+    {
         try
         {
-            if (channel is not null) await channel.CloseAsync(cancellationToken);
-            if (connection is not null) await connection.CloseAsync(cancellationToken);
+            // Đóng kết nối là đóng luôn các channel bên trong.
+            if (connection is not null) await connection.DisposeAsync();
+            if (eventConnection is not null) await eventConnection.DisposeAsync();
         }
         catch (Exception exception)
         {
             logger.LogDebug(exception, "Bo qua loi khi dong ket noi RabbitMQ");
         }
-        logger.LogInformation("QueueWorker da dung");
+        connection = eventConnection = null;
     }
 }

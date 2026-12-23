@@ -1,7 +1,7 @@
 namespace ClinicQueue.Contracts;
 
 // Các message tuần 6 đều là LỆNH (command): yêu cầu QueueWorker làm một việc.
-// Sự kiện ("việc đã xảy ra") thêm ở tuần 7.
+// Sự kiện ("việc đã xảy ra") của tuần 7 nằm ở Events.cs.
 
 // Job cấp số. JobId dùng làm MessageId; nếu message bị giao lại (at-least-once),
 // worker vẫn chỉ cấp một số vì kiểm tra trạng thái lịch trong giao dịch (P02, P04).

@@ -32,6 +32,7 @@ const statusLabels = {
 const cancellableStatuses = new Set(["PendingNumber", "Queued"]);
 let shownStatus = null;
 let apiBaseUrl;
+let notificationHubUrl;                    // tuần 7: hub nằm ở NotificationService
 let appointmentUrl;
 let bookingNeedsRefresh = false;
 
@@ -195,9 +196,17 @@ function applyStatusMessage(message) {
     setShownStatus(message.status);
     if (message.status === "Cancelled") {
         showLookupNotice("Lịch hẹn này đã được hủy.");
+    } else if (message.status === "InService") {
+        showLookupNotice(`Đến lượt số ${message.queueNumber}: mời vào phòng khám.`);
+    } else if (message.status === "Completed") {
+        showLookupNotice("Lượt khám đã hoàn tất.");
     } else if (message.queueNumber != null) {
         showLookupNotice(`Đã cấp số thứ tự ${message.queueNumber}. Trang tự cập nhật, không cần tải lại.`);
     }
+}
+
+function isLive() {
+    return Boolean(window.signalR) && hubConnection?.state === signalR.HubConnectionState.Connected;
 }
 
 // Vào nhóm SignalR của một lịch hẹn. Nếu chưa có kết nối thì chỉ ghi nhớ mã;
@@ -206,7 +215,7 @@ async function watchAppointment(id) {
     const nextId = id.toLowerCase();
     if (nextId !== currentAppointmentId) pendingMessage = null;
     currentAppointmentId = nextId;
-    if (!window.signalR || hubConnection?.state !== signalR.HubConnectionState.Connected) return false;
+    if (!isLive()) return false;
     try {
         await hubConnection.invoke("WatchAppointment", currentAppointmentId);
         setLiveStatus("Đang tự cập nhật trạng thái lịch hẹn này.", "live");
@@ -230,7 +239,7 @@ async function resyncWatchedAppointment() {
         renderAppointment(data);
     } catch (error) {
         showLookupNotice(error.response?.status === 404
-            ? "Dịch vụ không còn lịch hẹn này. Bản thực hành lưu dữ liệu trong RAM nên mất khi API khởi động lại."
+            ? "Dịch vụ không còn lịch hẹn này. Dữ liệu thử có thể vừa được đặt lại."
             : error.message, true);
     }
 }
@@ -238,8 +247,8 @@ async function resyncWatchedAppointment() {
 // GT03 §3.2.3: xây kết nối, đăng ký hàm xử lý và sự kiện vòng đời trước khi mở kết nối.
 function createRealtimeConnection() {
     const connection = new signalR.HubConnectionBuilder()
-        .withUrl(apiUrl("/hubs/appointments").href) // URL tuyệt đối vì hub ở origin khác
-        .withAutomaticReconnect()                    // thử lại sau 0, 2, 10, 30 giây
+        .withUrl(notificationHubUrl)  // tuần 7: hub ở NotificationService, khác origin với trang và API
+        .withAutomaticReconnect()     // thử lại sau 0, 2, 10, 30 giây
         .build();
 
     // Tên phải khớp chính xác tên máy chủ dùng trong SendAsync.
@@ -279,14 +288,18 @@ function scheduleRealtimeStart() {
 }
 
 // Tuần 6 (GT06 tr. 13, 18): POST trả 202 khi lịch còn PendingNumber; QueueWorker cấp số sau đó.
-// Ở tuần 6, máy chủ chưa có đường đẩy kết quả của worker về trình duyệt (tuần 7 thêm NotificationService),
-// nên trang đọc lại trạng thái bằng GET mỗi giây, tối đa 20 lần. Hết lượt mà chưa có số thì báo người dùng.
+// Tuần 7: số được đẩy tới qua SignalR (worker → RabbitMQ → NotificationService → trang). Đọc lại bằng GET
+// chỉ còn là đường dự phòng: mỗi giây khi chưa có hub, mỗi 5 giây khi có hub (phòng khi sự kiện không tới được,
+// ví dụ NotificationService mất kết nối RabbitMQ). Sau 20 giây mà chưa có số thì báo người dùng.
 let pollToken = 0;
 async function pollUntilNumbered(id) {
     const token = ++pollToken;
-    for (let attempt = 0; attempt < 20; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        if (token !== pollToken || currentAppointmentId !== id.toLowerCase()) return; // đã chuyển sang lịch khác
+    const watchedId = id.toLowerCase();
+    const giveUpAt = Date.now() + 20000;
+    while (Date.now() < giveUpAt) {
+        await new Promise(resolve => setTimeout(resolve, isLive() ? 5000 : 1000));
+        if (token !== pollToken || currentAppointmentId !== watchedId) return; // đã chuyển sang lịch khác
+        if (shown.id === watchedId && shownStatus !== "PendingNumber") return; // SignalR đã báo trước
         try {
             const { data } = await request(apiUrl(`/appointments/${id}`));
             renderAppointment(data);
@@ -298,7 +311,7 @@ async function pollUntilNumbered(id) {
             // lỗi mạng tạm thời: thử lại ở vòng sau
         }
     }
-    showLookupNotice("Chưa có số sau 20 giây: QueueWorker có thể đang tắt. Yêu cầu vẫn nằm trong hàng đợi; dùng “Đọc lại lịch hẹn” sau.", true);
+    showLookupNotice("Chưa có số sau 20 giây: QueueWorker có thể đang tắt. Yêu cầu vẫn nằm trong hàng đợi; số sẽ tự hiện khi được cấp, hoặc dùng “Đọc lại lịch hẹn”.", true);
 }
 
 async function start() {
@@ -307,6 +320,7 @@ async function start() {
     try {
         const { data } = await request("/client-config");
         apiBaseUrl = data.apiBaseUrl;
+        notificationHubUrl = data.notificationHubUrl;
         startRealtime(); // chạy song song, không chặn việc tải bác sĩ
         await loadDoctors();
     } catch (error) {
@@ -368,7 +382,7 @@ form.addEventListener("submit", async (event) => {
         bookingNeedsRefresh = false;
         showNotice(saved.queueNumber != null
             ? "Đã đặt lịch và đã có số thứ tự."
-            : "Đã đặt lịch (HTTP 202). Yêu cầu cấp số đang chờ QueueWorker xử lý; số sẽ tự hiện.");
+            : "Đã đặt lịch (HTTP 202). Số thứ tự tự hiện ở phiếu hẹn khi QueueWorker cấp xong.");
         appointmentResult.focus();
         if (saved.status === "PendingNumber") pollUntilNumbered(saved.id);
     } catch (error) {

@@ -1,0 +1,213 @@
+{
+  "date": "2026-12-23",
+  "note": "Hoi quy: chay scripts/verify-week06.mjs tren ma tuan 7",
+  "passed": 23,
+  "total": 23,
+  "runs": [
+    {
+      "mode": "worker-off",
+      "passed": 5,
+      "total": 5,
+      "results": [
+        {
+          "id": "Q1",
+          "name": "GET / cho biết tên hai queue",
+          "expected": "clinicqueue.numbering.jobs; clinicqueue.queue.commands",
+          "actual": "clinicqueue.numbering.jobs; clinicqueue.queue.commands",
+          "pass": true
+        },
+        {
+          "id": "Q2",
+          "name": "POST khi worker tắt → 202 Accepted ngay, chưa có số",
+          "expected": "202; Location; PendingNumber; < 3 giây",
+          "actual": "202; PendingNumber; Location=/appointments/fdea24a3-8cba-4ff3-b9f5-7e6283bb08ca; 1600 ms",
+          "pass": true
+        },
+        {
+          "id": "Q3",
+          "name": "Job nằm chờ trong queue bền vững (Ready)",
+          "expected": "Ready 3; consumers 0",
+          "actual": "Ready 3; Unacked 0; consumers 0",
+          "pass": true
+        },
+        {
+          "id": "Q4",
+          "name": "Đọc lại sau khi job đã nằm trong queue: vẫn PendingNumber (không ai xử lý)",
+          "expected": "200 PendingNumber",
+          "actual": "200; PendingNumber",
+          "pass": true
+        },
+        {
+          "id": "Q5",
+          "name": "Hủy lịch C khi job còn trong queue",
+          "expected": "200 Cancelled",
+          "actual": "200; Cancelled",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "main",
+      "passed": 14,
+      "total": 14,
+      "results": [
+        {
+          "id": "M1",
+          "name": "Bật worker: backlog được xử lý theo thứ tự",
+          "expected": "A số 1, B số 2 (Queued)",
+          "actual": "200; Queued số 1; 200; Queued số 2",
+          "pass": true
+        },
+        {
+          "id": "M2",
+          "name": "Job của lịch đã hủy không cấp số (P04)",
+          "expected": "Cancelled, chưa có số",
+          "actual": "200; Cancelled",
+          "pass": true
+        },
+        {
+          "id": "M3",
+          "name": "Đặt lịch khi worker chạy: 202 rồi có số sau vài trăm ms",
+          "expected": "202 PendingNumber → Queued số 3",
+          "actual": "202; PendingNumber → 200; Queued số 3",
+          "pass": true
+        },
+        {
+          "id": "M4",
+          "name": "Job lặp cho lịch đã có số → không cấp số thứ hai (P02)",
+          "expected": "A vẫn số 1; lastIssuedNumber 3",
+          "actual": "200; Queued số 1; last 3",
+          "pass": true
+        },
+        {
+          "id": "M5",
+          "name": "Message hỏng bị loại (NACK requeue=false), job sau vẫn chạy",
+          "expected": "2 message hỏng đã vào queue; E Queued số 1; Ready 0, Unacked 0",
+          "actual": "routed true,true; 200; Queued số 1; Ready 0, Unacked 0",
+          "pass": true
+        },
+        {
+          "id": "M6",
+          "name": "Trước khi gọi: chưa ai được phục vụ",
+          "expected": "serving null; 1,2,3 Queued",
+          "actual": "serving null; 1:Queued,2:Queued,3:Queued",
+          "pass": true
+        },
+        {
+          "id": "M7",
+          "name": "Gọi lượt lần 1 → 202; số 1 InService",
+          "expected": "202; serving 1; 1:InService,2:Queued,3:Queued",
+          "actual": "202 (Location /queues/1?date=2026-11-11); serving 1; 1:InService,2:Queued,3:Queued",
+          "pass": true
+        },
+        {
+          "id": "M8",
+          "name": "Không hủy được lịch đang khám (P03)",
+          "expected": "409 APPOINTMENT_CANNOT_CANCEL",
+          "actual": "409 APPOINTMENT_CANNOT_CANCEL",
+          "pass": true
+        },
+        {
+          "id": "M9",
+          "name": "Lệnh gọi lượt lặp (cùng CommandId) chỉ tiến 1 lượt; bỏ qua số 2 đã hủy",
+          "expected": "A Completed; serving 3; 3:InService",
+          "actual": "A Completed; serving 3; 3:InService",
+          "pass": true
+        },
+        {
+          "id": "M10",
+          "name": "Gọi khi không còn ai chờ: số 3 Completed, serving null",
+          "expected": "serving null; hàng đợi rỗng; D Completed",
+          "actual": "serving null; ; D Completed",
+          "pass": true
+        },
+        {
+          "id": "M11",
+          "name": "Gọi lượt sai tham số",
+          "expected": "404 DOCTOR_NOT_FOUND; 400 INVALID_DATE",
+          "actual": "404 DOCTOR_NOT_FOUND; 400 INVALID_DATE",
+          "pass": true
+        },
+        {
+          "id": "M12",
+          "name": "Số mới sau khi đã gọi hết vẫn nối dãy (P02)",
+          "expected": "Queued số 4",
+          "actual": "200; Queued số 4",
+          "pass": true
+        },
+        {
+          "id": "M13",
+          "name": "Bấm gọi lượt hai lần không gọi qua hai người",
+          "expected": "202,202; serving 1; 1:InService,2:Queued",
+          "actual": "202,202; serving 1; 1:InService,2:Queued",
+          "pass": true
+        },
+        {
+          "id": "M14",
+          "name": "expectedServing sai",
+          "expected": "400 INVALID_EXPECTED_SERVING",
+          "actual": "400 INVALID_EXPECTED_SERVING",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "broker-off",
+      "passed": 3,
+      "total": 3,
+      "results": [
+        {
+          "id": "B1",
+          "name": "RabbitMQ tắt: POST vẫn 202, lịch + job nằm trong outbox",
+          "expected": "202 PendingNumber",
+          "actual": "202; PendingNumber; 2791 ms",
+          "pass": true
+        },
+        {
+          "id": "B2",
+          "name": "RabbitMQ tắt: gọi lượt trả 503 rõ ràng",
+          "expected": "503 QUEUE_BROKER_UNAVAILABLE",
+          "actual": "503 QUEUE_BROKER_UNAVAILABLE",
+          "pass": true
+        },
+        {
+          "id": "B3",
+          "name": "Đọc lịch vẫn được (chỉ cần PostgreSQL)",
+          "expected": "200 PendingNumber",
+          "actual": "200; PendingNumber",
+          "pass": true
+        }
+      ]
+    },
+    {
+      "mode": "broker-back",
+      "passed": 1,
+      "total": 1,
+      "results": [
+        {
+          "id": "B4",
+          "name": "RabbitMQ bật lại: outbox tự gửi job, worker tự nối lại và cấp số",
+          "expected": "Queued (trong 60 giây)",
+          "actual": "200; Queued số 2",
+          "pass": true
+        }
+      ]
+    }
+  ],
+  "extra": [
+    {
+      "id": "K4",
+      "name": "PostgreSQL tat luc worker nhan job: job khong mat, bat lai thi cap so",
+      "expected": "PendingNumber -> Queued",
+      "actual": "PendingNumber -> Queued",
+      "pass": true
+    },
+    {
+      "id": "K3",
+      "name": "Hai worker canh tranh 7 job",
+      "expected": "so 4-10 khong trung",
+      "actual": "4,5,6,7,8,9,10; moi worker cap (ca phien): 14 va 1",
+      "pass": true
+    }
+  ]
+}

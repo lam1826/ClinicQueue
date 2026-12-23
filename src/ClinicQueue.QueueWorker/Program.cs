@@ -5,6 +5,7 @@ using Npgsql;
 // Tuần 6: QueueWorker là consumer của hai queue bền vững (GT06 §6.3):
 //   clinicqueue.numbering.jobs  -> cấp số thứ tự (F04), thay NumberingService gRPC của tuần 5
 //   clinicqueue.queue.commands  -> gọi lượt tiếp theo (F05, F06)
+// Tuần 7: xử lý xong thì phát sự kiện lên topic exchange clinicqueue.events (F07).
 // Không có HTTP endpoint (GT08 tr. 8): quan sát worker qua log và giao diện quản trị RabbitMQ.
 var builder = Host.CreateApplicationBuilder(args);
 

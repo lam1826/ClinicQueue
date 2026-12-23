@@ -14,7 +14,19 @@ sealed class RabbitMqPublisher(IOptions<RabbitMqSettings> options, ILogger<Rabbi
     private IConnection? connection;
     private IChannel? channel;
 
-    public async Task PublishAsync<T>(string queueName, string messageType, Guid messageId, T message, CancellationToken ct)
+    // Gửi LỆNH vào một queue qua default exchange (tuần 6): routing key = tên queue.
+    // mandatory: true + publisher confirm: nếu broker không định tuyến được hoặc không nhận,
+    // lời gọi ném lỗi thay vì "gửi vào hư không" (khác mandatory: false của mẫu GT06 tr. 15).
+    public Task PublishAsync<T>(string queueName, string messageType, Guid messageId, T message, CancellationToken ct) =>
+        SendAsync(string.Empty, queueName, mandatory: true, messageType, messageId, message, ct);
+
+    // Tuần 7: phát SỰ KIỆN lên topic exchange clinicqueue.events (API phát appointment.cancelled khi hủy lịch).
+    // mandatory: false: chưa có subscriber nào thì sự kiện bị bỏ, không phải lỗi của API (GT07 tr. 9, 17).
+    public Task PublishEventAsync<T>(string routingKey, string eventType, Guid eventId, T evt, CancellationToken ct) =>
+        SendAsync(EventExchanges.Events, routingKey, mandatory: false, eventType, eventId, evt, ct);
+
+    private async Task SendAsync<T>(
+        string exchange, string routingKey, bool mandatory, string messageType, Guid messageId, T message, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
         try
@@ -30,12 +42,10 @@ sealed class RabbitMqPublisher(IOptions<RabbitMqSettings> options, ILogger<Rabbi
                 Timestamp = new AmqpTimestamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             };
 
-            // mandatory: true + publisher confirm: nếu broker không định tuyến được hoặc không nhận,
-            // lời gọi ném lỗi thay vì "gửi vào hư không" (khác mandatory: false của mẫu GT06 tr. 15).
             await activeChannel.BasicPublishAsync(
-                exchange: string.Empty,               // default exchange: routing key = tên queue
-                routingKey: queueName,
-                mandatory: true,
+                exchange: exchange,
+                routingKey: routingKey,
+                mandatory: mandatory,
                 basicProperties: properties,
                 body: ContractJson.Serialize(message),
                 cancellationToken: ct);
@@ -86,6 +96,8 @@ sealed class RabbitMqPublisher(IOptions<RabbitMqSettings> options, ILogger<Rabbi
             await channel.QueueDeclareAsync(queue, durable: true, exclusive: false, autoDelete: false,
                 arguments: null, cancellationToken: ct);
         }
+        await channel.ExchangeDeclareAsync(EventExchanges.Events, ExchangeType.Topic, durable: true,
+            autoDelete: false, arguments: null, cancellationToken: ct);
 
         logger.LogInformation("Da ket noi RabbitMQ {Host}:{Port}", settings.HostName, settings.Port);
         return channel;

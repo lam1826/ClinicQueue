@@ -1,0 +1,12 @@
+Ca G4-G5 (2026-12-23). RabbitMQ bi giet (docker kill) sau commit, truoc khi phat; roi chay lai.
+Chi trich dong noi dung; "..." la phan stack da luoc.
+
+QueueWorker dang nghe clinicqueue.numbering.jobs va clinicqueue.queue.commands (prefetch 1)
+Cap so 7 cho lich 6376786c-3978-4ce2-a7b9-724ddbb9a900 (bac si 3, ngay 11/11/2026)
+Loi tam thoi khi xu ly 9d1eea5f-02a9-47fa-af9c-59171191dd7b: Already closed: ...
+... Requeue sau 5 giay
+Khong NACK duoc (Already closed: ...
+... broker se tu giao lai message
+Nhan lai message 9d1eea5f-02a9-47fa-af9c-59171191dd7b (redelivered) tren clinicqueue.numbering.jobs
+Lich 6376786c-3978-4ce2-a7b9-724ddbb9a900 da co so 7 (Queued); khong cap lai, chi phat lai su kien
+Phat su kien appointment.numbered (950e4b58-4e77-5681-9aa9-2d558e7ff5e6)

@@ -7,6 +7,7 @@
     <title>ClinicQueue · Gọi lượt</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232453a6'/%3E%3Cpath d='M16 8v16M8 16h16' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
+    <script src="/lib/signalr/signalr.min.js" defer></script>
     <script src="/goi-luot.js" defer></script>
 </head>
 <body>
@@ -46,6 +47,10 @@
                     <button id="refresh-queue" type="button" class="secondary" disabled>Đọc lại hàng đợi</button>
                 </div>
                 <p id="call-notice" class="notice" role="status"></p>
+                <p id="call-live" class="live-status call-live" role="status" data-state="idle">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span id="call-live-text">Đang chuẩn bị cập nhật tự động…</span>
+                </p>
             </section>
 
             <section aria-labelledby="queue-title">
@@ -69,7 +74,7 @@
     <footer class="site-footer">
         <div class="container footer-inner">
             <p><strong>ClinicQueue</strong> <span>· Bản thực hành</span></p>
-            <p>Gọi lượt đi qua RabbitMQ: API nhận lệnh, QueueWorker đổi lượt.</p>
+            <p>Gọi lượt đi qua RabbitMQ: API nhận lệnh, QueueWorker đổi lượt, NotificationService báo kết quả.</p>
         </div>
     </footer>
 </body>

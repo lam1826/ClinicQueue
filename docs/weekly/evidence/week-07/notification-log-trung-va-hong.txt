@@ -1,0 +1,16 @@
+Ca E7, E8, E10, E11 (2026-12-23): su kien trung bi bo qua, su kien hong bi loai.
+Chi trich dong noi dung, bo dong "info: ...".
+
+NotificationService nghe clinicqueue.notification.events <- clinicqueue.events (appointment.*, queue.*)
+Day SignalR AppointmentStatusChanged: lich 5b4726f4-3654-4403-b39a-da1153cf373b -> InService
+Day SignalR QueueServingChanged: bac si 3 dang phuc vu so 3
+Bo qua su kien trung aa9eed2d-cf4e-5b99-aa50-3728b135f115
+Bo qua su kien trung c05f010c-c88a-5e47-97e2-44226aeba6dc
+Bo qua su kien trung febc3a09-831e-57d3-8a2e-e2fca56082f8
+Bo qua su kien trung c8baed09-da20-5b6b-a575-32067a81d3ed
+Day SignalR AppointmentStatusChanged: lich 5b4726f4-3654-4403-b39a-da1153cf373b -> InService
+Day SignalR AppointmentStatusChanged: lich 5b4726f4-3654-4403-b39a-da1153cf373b -> InService
+Bo qua su kien trung e761778a-3207-49cb-b6ac-e8bcb33bfa74
+Loai bo su kien khong doc duoc (AppointmentStatusChanged, appointment.called): { khong-phai-json
+Loai bo su kien khong doc duoc (AppointmentStatusChanged, appointment.called): {"eventId":"fe2cf01d-b5ba-48b0-aa7b-855e2aabca7f"}
+Loai bo su kien khong doc duoc (LoaiLa, queue.serving-changed): {"eventId":"ff563682-37c9-4469-b187-793d9a41a0ff","eventType":"AppointmentStatusChanged","version":1,"occurredAt":"2026-...
